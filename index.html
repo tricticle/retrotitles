@@ -1,14 +1,22 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>retrotitles — your pocket arcade</title>
-<meta name="description" content="Play supported retro games and browser titles from your device, with an offline-ready local game library, touch controls, and save states.">
-<meta name="theme-color" content="#0b0d13">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>retrotitles — Local GameHub</title>
+<meta name="description" content="Local GameHub launcher for retro consoles, arcade, DOS, Flash, Python, RPG Maker, Godot, Unity, and browser games with WebGL2 upscaling and Auto-HDR.">
+<meta name="theme-color" content="#13161c">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="favicon.svg">
-<link rel="stylesheet" href="launcher.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="launcher.css">
+<script src="upscaler.js" defer></script>
+<script src="setup-manager.js" defer></script>
 <script>
 (()=> {
  const entries=window.__retrotitlesLogs=[];
@@ -52,7 +60,7 @@
   if(!toggle||!panel||!output)return;
   const render=()=>{
    output.replaceChildren();
-   if(!entries.length){const empty=document.createElement('div');empty.className='lp-console-empty';empty.textContent='No issues logged yet. Loading activity and player errors will appear here.';output.appendChild(empty)}
+   if(!entries.length){const empty=document.createElement('div');empty.className='lp-console-empty';empty.textContent='No issues logged yet. Runtime activity and player logs appear here.';output.appendChild(empty)}
    entries.forEach(entry=>{
     const row=document.createElement('div');
     row.className='lp-console-row'+(entry.level==='error'?' is-error':entry.level==='warn'?' is-warn':'');
@@ -74,8 +82,8 @@
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden)close()});
   document.getElementById('console-copy')?.addEventListener('click',async()=>{
    const text=entries.length?entries.map(entry=>entry.time+' ['+entry.level.toUpperCase()+'] ['+entry.source+'] '+entry.message).join('\n'):'No browser or player issues have been logged.';
-   try{await navigator.clipboard.writeText(text);if(status)status.textContent='Log copied. Paste it into your support message.'}
-   catch(e){if(status)status.textContent='Clipboard access was blocked. Use Download log instead.'}
+   try{await navigator.clipboard.writeText(text);if(status)status.textContent='Log copied to clipboard.'}
+   catch(e){if(status)status.textContent='Clipboard access blocked. Use Download log instead.'}
   });
   document.getElementById('console-download')?.addEventListener('click',()=>{
    const text=entries.length?entries.map(entry=>entry.time+' ['+entry.level.toUpperCase()+'] ['+entry.source+'] '+entry.message).join('\n'):'No browser or player issues have been logged.';
@@ -89,224 +97,617 @@
  });
 })();
 </script>
-</head><body>
-<div class="lp-page"><div class="lp-frame">
-<header class="lp-topbar">
- <div class="lp-brand" aria-label="retrotitles">
-  <span class="lp-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span><span>retrotitles</span>
- </div>
- <div class="lp-top-actions">
-  <span id="offline-status" class="lp-offline-status" role="status" aria-live="polite" data-state="loading" title="Preparing offline play"><span class="lp-offline-dot" aria-hidden="true"></span><span id="offline-status-label" class="lp-offline-status-label">Preparing offline</span></span>
-  <button id="pwa-install" class="lp-console-toggle lp-pwa-install" type="button" hidden>Install app</button>
-  <button id="console-toggle" class="lp-console-toggle" type="button" aria-controls="console-panel" aria-expanded="false"><svg data-lucide="code-2" viewBox="0 0 24 24" aria-hidden="true"></svg>Console<span id="console-badge" class="lp-console-badge" hidden>0</span></button>
-  <button id="settings-open" class="lp-settings-open" type="button" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-dialog"><svg data-lucide="settings-2" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
-  <div class="lp-top-note"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/><path d="m9 12 2 2 4-5"/></svg>Private by design</div>
- </div>
-</header>
-<section id="console-panel" class="lp-console-panel" role="region" aria-labelledby="console-title" hidden>
- <div class="lp-console-heading">
-  <div><p class="lp-console-eyebrow">DIAGNOSTICS</p><h2 id="console-title">Console</h2><p>Browser and player errors stay on this device until you copy or download them.</p></div>
-  <button id="console-close" class="lp-console-close" type="button" aria-label="Close console">×</button>
- </div>
- <div id="console-output" class="lp-console-output" role="log" aria-live="polite"></div>
- <div class="lp-console-footer">
-  <span id="console-status" class="lp-console-status">Only share this log if you choose to.</span>
-  <div class="lp-console-actions"><button id="console-copy" class="lp-console-action lp-console-copy" type="button">Copy log</button><button id="console-download" class="lp-console-action" type="button">Download log</button><button id="console-clear" class="lp-console-action" type="button">Clear</button></div>
- </div>
-</section>
-<main class="lp-main">
- <nav class="lp-tabbar" role="tablist" aria-label="Main navigation">
-  <button id="tab-library" class="lp-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-library" tabindex="0"><svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Library</span></button>
-  <button id="tab-files" class="lp-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-files" tabindex="-1"><svg data-lucide="folder" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Files</span></button>
-  <button id="tab-play" class="lp-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-play" tabindex="-1"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Play</span></button>
-  <button id="tab-controls" class="lp-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-controls" tabindex="-1"><svg data-lucide="sliders-horizontal" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Controls</span></button>
- </nav>
- <div id="msg" class="lp-message" role="status" aria-live="polite" aria-busy="false"><span id="msg-text"></span><progress id="load-progress" class="lp-load-progress" max="100" hidden></progress><button id="load-cancel" class="lp-load-cancel" type="button" hidden>Cancel</button><button id="copy-diagnostic" class="lp-button" type="button" hidden>Copy diagnostic</button></div>
- <input id="file-import" class="lp-hidden-input" type="file" multiple aria-label="Add files to the unified file view">
- <section id="panel-library" class="lp-tabpanel" role="tabpanel" aria-labelledby="tab-library" tabindex="0">
- <p class="lp-kicker">YOUR POCKET ARCADE</p>
- <h1 class="lp-heading">Your games, <em>ready when you are.</em></h1>
- <p class="lp-intro">Choose a game, folder, or archive. Games added to your library stay in this browser for offline play; nothing is uploaded, and supported titles can use on-screen controls.</p>
- <div class="lp-layout">
-  <section class="lp-launch-card" aria-label="Choose a local title">
-   <div id="drop" class="lp-drop" aria-label="Choose a local file or drop it here">
-    <input id="f" class="lp-hidden-input" type="file" aria-label="Choose a local title file">
-    <span class="lp-file-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6m-3 3h6"/></svg></span>
-    <h2 class="lp-drop-title">Play a game</h2>
-    <p class="lp-drop-subtitle">Pick a game file, ZIP, or RAR from this device</p>
-    <button class="lp-primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6m-3 3h6"/></svg>Choose a game</button>
+</head>
+<body>
+<!-- SVG Sharpen Filter for cross-origin fallback -->
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+ <defs>
+  <filter id="rt-svg-sharpen" color-interpolation-filters="sRGB">
+   <feConvolveMatrix order="3" kernelMatrix="0 -0.45 0 -0.45 2.8 -0.45 0 -0.45 0" divisor="1" preserveAlpha="true"/>
+  </filter>
+ </defs>
+</svg>
+
+<div class="hub-shell">
+ <aside class="hub-rail" aria-label="GameHub Navigation">
+  <div class="hub-brand">
+   <span class="hub-brand-mark"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+   <div class="hub-brand-text">
+    <span class="hub-brand-name">retrotitles</span>
+    <span class="hub-brand-sub">LOCAL GAMEHUB</span>
    </div>
-   <div class="lp-action-row">
-    <div class="lp-secondary-actions">
-     <button class="lp-button" id="fb" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m3 9 3-2h15"/></svg>Open folder</button>
-     <input id="fd" class="lp-hidden-input" type="file" webkitdirectory directory multiple aria-label="Choose a local folder">
-    <label class="lp-zip-label" for="sf"><input id="sf" type="checkbox">Single-file ZIP</label>
+  </div>
+
+  <nav class="lp-tabbar hub-nav" role="tablist" aria-label="Main navigation">
+   <button id="tab-library" class="lp-tab hub-nav-item" type="button" role="tab" aria-selected="true" aria-controls="panel-library" tabindex="0">
+    <svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Library</span>
+   </button>
+   <button id="tab-play" class="lp-tab hub-nav-item" type="button" role="tab" aria-selected="false" aria-controls="panel-play" tabindex="-1">
+    <svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Play Stage</span>
+   </button>
+   <button id="tab-files" class="lp-tab hub-nav-item" type="button" role="tab" aria-selected="false" aria-controls="panel-files" tabindex="-1">
+    <svg data-lucide="folder" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Files</span>
+   </button>
+   <button id="tab-controls" class="lp-tab hub-nav-item" type="button" role="tab" aria-selected="false" aria-controls="panel-controls" tabindex="-1">
+    <svg data-lucide="sliders-horizontal" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Controls</span>
+   </button>
+   <button id="tab-setup" class="lp-tab hub-nav-item" type="button" role="tab" aria-selected="false" aria-controls="panel-setup" tabindex="-1">
+    <svg data-lucide="wrench" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Setup &amp; Runtimes</span>
+   </button>
+  </nav>
+
+  <div class="hub-rail-footer">
+   <div class="hub-env-summary">
+    <span id="offline-status" class="lp-offline-status" role="status" aria-live="polite" data-state="loading" title="Checking offline cache">
+     <span class="lp-offline-dot" aria-hidden="true"></span>
+     <span id="offline-status-label" class="lp-offline-status-label">Checking offline</span>
+    </span>
+    <span id="rail-isolation-state" class="hub-env-line">Checking threads…</span>
+   </div>
+   <div class="hub-rail-actions">
+    <button id="pwa-install" class="hub-rail-btn" type="button" hidden><svg data-lucide="download" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Install App</span></button>
+    <button id="console-toggle" class="hub-rail-btn lp-console-toggle" type="button" aria-controls="console-panel" aria-expanded="false">
+     <svg data-lucide="code-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Console</span>
+     <span id="console-badge" class="lp-console-badge" hidden>0</span>
+    </button>
+    <button id="settings-open" class="hub-rail-btn lp-settings-open" type="button" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-dialog">
+     <svg data-lucide="settings-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Settings</span>
+    </button>
+   </div>
+   <div class="hub-privacy-note"><svg data-lucide="shield-check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Local-only · Zero uploads</span></div>
+  </div>
+ </aside>
+
+ <div class="hub-workspace">
+  <header class="hub-topbar">
+   <div class="hub-topbar-search">
+    <svg data-lucide="search" viewBox="0 0 24 24" aria-hidden="true"></svg>
+    <input id="hub-quick-search" type="search" placeholder="Search games, consoles, archives…" aria-label="Quick search library">
+   </div>
+   <div class="hub-topbar-actions">
+    <button id="hub-top-add-game" class="lp-primary" type="button"><svg data-lucide="plus" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add Game</span></button>
+    <button id="hub-top-open-folder" class="lp-button" type="button"><svg data-lucide="folder-open" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Open Folder</span></button>
+   </div>
+  </header>
+
+  <section id="console-panel" class="lp-console-panel" role="region" aria-labelledby="console-title" hidden>
+   <div class="lp-console-heading">
+    <div>
+     <p class="lp-console-eyebrow">DIAGNOSTICS</p>
+     <h2 id="console-title">Runtime Console</h2>
+     <p>Page, runtime, and player logs remain local on your device.</p>
     </div>
-    <span aria-hidden="true"></span>
+    <button id="console-close" class="lp-console-close" type="button" aria-label="Close console"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
    </div>
-   <p class="lp-private-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span><strong>Large folders can be linked directly.</strong> Other browsers save an offline copy in this browser before play.</span></p>
+   <div id="console-output" class="lp-console-output" role="log" aria-live="polite"></div>
+   <div class="lp-console-footer">
+    <span id="console-status" class="lp-console-status">Only share this log if you choose to.</span>
+    <div class="lp-console-actions">
+     <button id="console-copy" class="lp-console-action lp-console-copy" type="button">Copy log</button>
+     <button id="console-download" class="lp-console-action" type="button">Download log</button>
+     <button id="console-clear" class="lp-console-action" type="button">Clear</button>
+    </div>
+   </div>
   </section>
-  <aside class="lp-aside">
-   <div>
-    <p class="lp-aside-label">MADE FOR YOUR DEVICE</p>
-    <h2>Local first. Always.</h2>
-    <ul class="lp-benefits">
-     <li class="lp-benefit"><span class="lp-benefit-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M6 7V4h12v3M7 11h10"/></svg></span><span><strong>On your device</strong><span>Files are opened from your browser, not sent to a server.</span></span></li>
-     <li class="lp-benefit"><span class="lp-benefit-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5M8 13h8m-8 4h8"/></svg></span><span><strong>Use folders directly</strong><span>Supported browsers link to your folder; other browsers save an offline copy here.</span></span></li>
-     <li class="lp-benefit"><span class="lp-benefit-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></svg></span><span><strong>Play offline</strong><span>The app shell and game files in your library can be opened without a connection.</span></span></li>
-    </ul>
-   </div>
-   <div class="lp-aside-foot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/><path d="m9 12 2 2 4-5"/></svg>No upload. Your files stay local.</div>
-  </aside>
+
+  <div id="msg" class="lp-message" role="status" aria-live="polite" aria-busy="false">
+   <span id="msg-text"></span>
+   <progress id="load-progress" class="lp-load-progress" max="100" hidden></progress>
+   <button id="load-cancel" class="lp-load-cancel" type="button" hidden>Cancel</button>
+   <button id="copy-diagnostic" class="lp-button" type="button" hidden>Copy diagnostic</button>
+  </div>
+
+  <input id="file-import" class="lp-hidden-input" type="file" multiple aria-label="Add files to the unified file view">
+  <input id="f" class="lp-hidden-input" type="file" aria-label="Choose a local title file">
+  <input id="fd" class="lp-hidden-input" type="file" webkitdirectory directory multiple aria-label="Choose a local folder">
+
+  <main class="lp-main hub-main">
+   <!-- PANEL: LIBRARY -->
+   <section id="panel-library" class="lp-tabpanel" role="tabpanel" aria-labelledby="tab-library" tabindex="0">
+    <div class="hub-hero-grid">
+     <section class="hub-spotlight" aria-label="Featured Launch">
+      <img id="spotlight-bg" class="hub-spotlight-bg" src="src/assets/images/gamehub_hero_console_1795946685963.jpg" alt="" referrerpolicy="no-referrer">
+      <div class="hub-spotlight-scrim"></div>
+      <div class="hub-spotlight-body">
+       <p id="spotlight-eyebrow" class="hub-eyebrow">LOCAL CONSOLE HUB</p>
+       <h1 id="spotlight-title" class="hub-spotlight-title">Your local library, <em>upscaled.</em></h1>
+       <p id="spotlight-meta" class="hub-spotlight-meta">40+ retro systems · WebGL2 CAS &amp; Edge-XBR · Auto-HDR tone mapping · Offline streaming</p>
+       <div class="hub-spotlight-actions">
+        <button id="spotlight-play-btn" class="lp-primary" type="button"><svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="spotlight-play-label">Choose a game</span></button>
+        <button id="spotlight-setup-btn" class="lp-button" type="button"><svg data-lucide="wrench" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Auto-Setup Runtimes</span></button>
+       </div>
+      </div>
+     </section>
+
+     <section id="drop" class="lp-drop hub-dropzone" aria-label="Choose a local file or drop it here">
+      <span class="hub-drop-icon"><svg data-lucide="file-plus-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+      <h2 class="lp-drop-title">Drop ROM, Archive, or Build</h2>
+      <p class="lp-drop-subtitle">ROMs, .zip, .rar, .7z, .swf, .py, RPG Maker, Godot, Unity, or HTML</p>
+      <div class="hub-drop-controls">
+       <button class="lp-primary" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Browse file</span></button>
+       <button class="lp-button" id="fb" type="button"><svg data-lucide="folder-open" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Folder</span></button>
+      </div>
+      <label class="lp-zip-label" for="sf"><input id="sf" type="checkbox">Single-file ZIP mode</label>
+     </section>
+    </div>
+
+    <section class="lp-library lp-game-library" aria-labelledby="library-title">
+     <div class="lp-library-heading">
+      <div>
+       <p class="lp-aside-label">YOUR COLLECTION</p>
+       <h2 id="library-title">Game Library <span id="library-count" class="lp-library-count">0 games</span></h2>
+      </div>
+      <button id="library-add-files" class="lp-button lp-add-button" type="button" aria-label="Add files"><svg data-lucide="plus" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add games</span></button>
+     </div>
+
+     <div class="lp-library-tools">
+      <div class="hub-search-wrap">
+       <svg data-lucide="search" viewBox="0 0 24 24" aria-hidden="true"></svg>
+       <input id="library-search" type="search" placeholder="Filter by title, system, or tag" aria-label="Search games">
+      </div>
+      <label class="lp-favorite-filter" for="library-favorites"><input id="library-favorites" type="checkbox">Favorites</label>
+      <select id="library-sort" aria-label="Sort games">
+       <option value="recent">Recently played</option>
+       <option value="added">Recently added</option>
+       <option value="name">Name: A to Z</option>
+      </select>
+      <div class="lp-view-toggle" role="group" aria-label="Library view">
+       <button class="lp-button" type="button" data-library-view="grid" aria-pressed="true" aria-label="Grid view"><svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+       <button class="lp-button" type="button" data-library-view="list" aria-pressed="false" aria-label="List view"><svg data-lucide="list" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+      </div>
+     </div>
+
+     <div class="lp-library-filters">
+      <div id="library-system-filters" class="lp-chip-group" aria-label="Filter by system"></div>
+      <div id="library-source-filters" class="lp-chip-group" aria-label="Filter by source"></div>
+      <div id="library-collection-filters" class="lp-chip-group" aria-label="Filter by collection"></div>
+     </div>
+
+     <p id="library-empty" class="lp-library-empty">Your library is ready for its first game. Drop a ROM, archive, or web build above.</p>
+     <ul id="library-list" class="lp-game-grid" data-view="grid"></ul>
+    </section>
+
+    <details class="lp-compatibility-card">
+     <summary><span>Supported formats, engines &amp; upscaling pipeline</span><span class="lp-compatibility-hint">40+ systems · WebGL2 Auto-HDR · Offline</span></summary>
+     <div class="lp-compatibility-content">
+      <p>RetroTitles streams and executes NES, SNES, GB/GBC, GBA, N64, DS, Genesis/CD/32X/Saturn, PlayStation, PSP, 3DO, Jaguar, Atari, Arcade/FBNeo/MAME, Amiga, C64, DOSBox Pure, Flash (.swf via Ruffle), Python (.py via Pyodide), RPG Maker MV/MZ, Godot Web, Unity WebGL, and HTML5 builds cleanly inside your browser.</p>
+      <p>The host WebGL2 Upscaler intercepts rendered game frames to apply real-time Contrast Adaptive Sharpening, Edge-XBR pixel smoothing, CRT Trinitron scanlines, and ACES Auto-HDR tone-mapping (Display-P3 when supported) outside the game canvas. Visit Setup &amp; Runtimes to pre-cache cores for offline play or store BIOS files in IndexedDB.</p>
+     </div>
+    </details>
+   </section>
+
+   <!-- PANEL: PLAY STAGE -->
+   <section id="panel-play" class="lp-tabpanel lp-play-panel" role="tabpanel" aria-labelledby="tab-play" tabindex="0" hidden>
+    <div id="play-empty" class="lp-play-empty">
+     <div class="hub-play-empty-card">
+      <span class="hub-play-empty-icon"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+      <h2>No active session</h2>
+      <p>Pick any title from your Library or drop a file anywhere to launch it on the WebGL2 Upscaler stage.</p>
+      <div class="hub-play-empty-actions">
+       <button id="play-empty-browse" class="lp-primary" type="button"><svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Open Library</span></button>
+       <button id="play-empty-file" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Choose File</span></button>
+      </div>
+     </div>
+    </div>
+
+    <section id="stage" class="lp-loaded" aria-label="Loaded title player" style="display:none">
+     <div class="lp-loaded-heading">
+      <div class="lp-current-title">
+       <span class="lp-title-stamp"><svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+       <div class="lp-title-meta">
+        <span class="lp-eyebrow">ACTIVE SESSION</span>
+        <h2 id="title-name" class="lp-loaded-title">Local title</h2>
+       </div>
+      </div>
+      <div class="hub-stage-telemetry">
+       <span id="stage-telemetry-badge" class="hub-telemetry-readout">Standby</span>
+       <span id="title-size" class="lp-size-tag"></span>
+      </div>
+     </div>
+
+     <div class="lp-loaded-actions">
+      <button id="upscaler-drawer-toggle" class="lp-button hub-accent-btn" type="button" aria-expanded="false" aria-controls="upscaler-drawer"><svg data-lucide="sparkles" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Upscaler &amp; HDR</span></button>
+      <button id="game-settings-open" class="lp-button" type="button" aria-haspopup="dialog" aria-controls="game-settings-dialog"><svg data-lucide="settings-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Game settings</span></button>
+      <button id="play-touch-toggle" class="lp-button" type="button" aria-pressed="false" aria-label="Toggle touch controls" hidden>Touch controls</button>
+      <button id="popout-game" class="lp-button" type="button" aria-pressed="false" title="Toggle Borderless Theater Mode"><svg data-lucide="monitor" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="theater-label">Theater</span></button>
+      <button id="run" class="lp-button" type="button"><svg data-lucide="refresh-cw" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Restart</span></button>
+      <button id="fs" class="lp-button" type="button" aria-pressed="false"><svg data-lucide="maximize-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="fs-label">Fullscreen</span></button>
+      <button id="dl" class="lp-button" type="button" disabled><svg data-lucide="download" viewBox="0 0 24 24" aria-hidden="true"></svg><span>.html</span></button>
+      <button id="cp" class="lp-button" type="button" disabled><svg data-lucide="code-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Copy</span></button>
+      <button id="close-game" class="lp-button lp-danger-ghost" type="button"><svg data-lucide="power" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Close</span></button>
+     </div>
+
+     <!-- Live WebGL2 Upscaler & Auto-HDR Drawer -->
+     <section id="upscaler-drawer" class="hub-upscaler-drawer" aria-label="WebGL2 Upscaler and HDR controls" hidden>
+      <div class="hub-upscaler-presets">
+       <span class="hub-upscaler-label">Visual Preset</span>
+       <div class="hub-preset-group" role="group" aria-label="Upscaler presets">
+        <button type="button" class="lp-filter-chip" data-upscale-preset="arcade-hdr">Arcade Crisp + HDR</button>
+        <button type="button" class="lp-filter-chip" data-upscale-preset="pixel-smooth">Pixel Edge-XBR</button>
+        <button type="button" class="lp-filter-chip" data-upscale-preset="crt-trinitron">CRT Trinitron</button>
+        <button type="button" class="lp-filter-chip" data-upscale-preset="pixel-raw">Pixel Raw (Integer)</button>
+        <button type="button" class="lp-filter-chip" data-upscale-preset="native">Native Bypass</button>
+       </div>
+      </div>
+
+      <div class="hub-upscaler-grid">
+       <label class="hub-ctrl-field">
+        <span>Compositor Mode</span>
+        <select id="up-pipeline">
+         <option value="webgl2">WebGL2 Host GPU Pipeline</option>
+         <option value="svg-fallback">Host SVG/CSS HDR Filter</option>
+         <option value="native">Native Renderer (Bypass)</option>
+        </select>
+       </label>
+       <label class="hub-ctrl-field">
+        <span>Upscaling Filter</span>
+        <select id="up-shader">
+         <option value="cas">CAS Adaptive Sharpen</option>
+         <option value="xbr">Edge-XBR Pixel Smooth</option>
+         <option value="bicubic">Catmull-Rom Bicubic</option>
+         <option value="crt">CRT Aperture + Scanlines</option>
+         <option value="nearest">Nearest Neighbor</option>
+        </select>
+       </label>
+       <label class="hub-ctrl-field">
+        <span>HDR Tone Mapping</span>
+        <select id="up-hdr-mode">
+         <option value="auto-hdr">Auto-HDR (ACES + Bloom)</option>
+         <option value="hdr-vivid">HDR Vivid (High Peak)</option>
+         <option value="cinema-p3">Cinema Wide-Gamut P3</option>
+         <option value="off">Standard SDR</option>
+        </select>
+       </label>
+       <label class="hub-ctrl-field">
+        <span>HDR Peak &amp; Glow <strong id="up-hdr-peak-val" class="hub-mono">65%</strong></span>
+        <input id="up-hdr-peak" type="range" min="0" max="100" step="1" value="65">
+       </label>
+       <label class="hub-ctrl-field">
+        <span>Sharpness <strong id="up-sharpness-val" class="hub-mono">68%</strong></span>
+        <input id="up-sharpness" type="range" min="0" max="100" step="1" value="68">
+       </label>
+       <label class="hub-ctrl-field">
+        <span>Wide-Gamut Vibrance <strong id="up-vibrance-val" class="hub-mono">24%</strong></span>
+        <input id="up-vibrance" type="range" min="0" max="100" step="1" value="24">
+       </label>
+       <label class="hub-ctrl-field">
+        <span>CRT Scanlines <strong id="up-scanlines-val" class="hub-mono">0%</strong></span>
+        <input id="up-scanlines" type="range" min="0" max="100" step="1" value="0">
+       </label>
+       <label class="hub-ctrl-field">
+        <span>Contrast <strong id="up-contrast-val" class="hub-mono">106%</strong></span>
+        <input id="up-contrast" type="range" min="75" max="135" step="1" value="106">
+       </label>
+      </div>
+     </section>
+
+     <div id="player" class="lp-player">
+      <canvas id="upscaler-canvas" class="lp-upscaler-canvas" hidden aria-hidden="true"></canvas>
+      <iframe id="fr" title="Local title player" allow="autoplay; fullscreen; gamepad"></iframe>
+      <button id="fs-exit" class="lp-fullscreen-exit" type="button" aria-label="Exit fullscreen" title="Exit fullscreen"><svg data-lucide="minimize-2" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+     </div>
+
+     <p id="runtime-help" class="lp-runtime-help" hidden>Use the emulator bar or the Save Manager below to save, load, import, or export .state backups.</p>
+     <section id="save-manager" class="lp-save-manager" aria-labelledby="save-manager-title" hidden>
+      <div class="lp-save-heading">
+       <div><h3 id="save-manager-title">Browser Save States</h3><p>Save states stored locally in IndexedDB for EmulatorJS titles.</p></div>
+       <div class="lp-save-actions">
+        <button id="save-now" class="lp-button" type="button" disabled><svg data-lucide="save" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Save now</span></button>
+        <button id="save-import-button" class="lp-button" type="button" disabled><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Import .state</span></button>
+        <button id="save-refresh" class="lp-button" type="button"><svg data-lucide="refresh-cw" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Refresh</span></button>
+        <input id="save-import" class="lp-hidden-input" type="file" accept=".state,application/octet-stream" aria-label="Import a save state" disabled>
+       </div>
+      </div>
+      <p id="save-storage-status" class="lp-save-storage-status" aria-live="polite"></p>
+      <p id="save-empty" class="lp-library-empty">No browser saves found yet. Use Save now or the emulator menu.</p>
+      <ul id="save-list" class="lp-library-list"></ul>
+     </section>
+
+     <details class="hub-source-collapse">
+      <summary>Title source inspector</summary>
+      <textarea id="code" class="lp-source" readonly aria-label="Local title source code" placeholder="Source code is available for single-file HTML titles."></textarea>
+     </details>
+    </section>
+   </section>
+
+   <!-- PANEL: FILES -->
+   <section id="panel-files" class="lp-tabpanel" role="tabpanel" aria-labelledby="tab-files" tabindex="0" hidden>
+    <div class="lp-library-heading lp-panel-heading">
+     <div><p class="lp-aside-label">UNIFIED STORAGE</p><h1>Files &amp; Folders</h1></div>
+    </div>
+    <p class="lp-panel-intro">Browse games linked directly from your disk folders or stored offline in IndexedDB. Drop files onto any folder below to organize them.</p>
+    <section id="file-manager" class="lp-library lp-file-manager" aria-labelledby="file-manager-title" hidden>
+     <div class="lp-library-heading">
+      <div><p class="lp-aside-label">LOCAL VAULT</p><h2 id="file-manager-title">File explorer</h2></div>
+      <div class="lp-file-actions">
+       <button id="library-add" class="lp-button" type="button" hidden>Link file</button>
+       <button id="file-import-button" class="lp-button" type="button"><svg data-lucide="file-plus-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add files</span></button>
+       <input id="file-import-folder" class="lp-hidden-input" type="file" webkitdirectory directory multiple aria-label="Choose a folder to add">
+       <button id="file-import-folder-button" class="lp-button" type="button"><svg data-lucide="folder-open" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add folder</span></button>
+       <button id="file-refresh" class="lp-button" type="button"><svg data-lucide="refresh-cw" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Refresh</span></button>
+       <button id="file-delete-selected" class="lp-button" type="button" disabled><svg data-lucide="trash-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Delete selected</span></button>
+      </div>
+     </div>
+     <p id="file-manager-status" class="lp-library-empty" aria-live="polite">Files stay on this device, never uploaded.</p>
+     <div class="lp-file-filters" aria-label="Filter files">
+      <input id="file-search" type="search" placeholder="Search files…" aria-label="Search files">
+      <select id="file-system-filter" aria-label="Filter by system"><option value="">All systems</option></select>
+      <select id="file-type-filter" aria-label="Filter by file type"><option value="">All types</option></select>
+      <select id="file-source-filter" aria-label="Filter by source"><option value="">All sources</option></select>
+     </div>
+     <p id="file-empty" class="lp-library-empty">No files stored yet. Add files, folders, or archives.</p>
+     <ul id="file-list" class="lp-library-list"></ul>
+     <div class="lp-file-settings" aria-label="File index and offline storage actions">
+      <button id="file-rebuild" class="lp-button" type="button">Rebuild file index</button>
+      <button id="offline-storage-persist" class="lp-button" type="button" hidden>Protect offline files</button>
+      <span id="offline-storage-status" class="lp-offline-storage-status" role="status" aria-live="polite">Offline files use this browser&apos;s storage.</span>
+     </div>
+    </section>
+   </section>
+
+   <!-- PANEL: CONTROLS STUDIO -->
+   <section id="panel-controls" class="lp-tabpanel lp-controls-panel" role="tabpanel" aria-labelledby="tab-controls" tabindex="0" hidden>
+    <div class="lp-library-heading lp-panel-heading">
+     <div><p class="lp-aside-label">INPUT STUDIO</p><h1>Controls &amp; Gamepads</h1></div>
+    </div>
+
+    <div class="hub-controls-grid">
+     <section class="lp-settings-group hub-pad-visualizer-card" aria-labelledby="controller-status-title">
+      <div class="hub-card-head">
+       <h2 id="controller-status-title">Live Controller Visualizer</h2>
+       <span id="gamepad-live-pill" class="hub-mono hub-dim">Waiting for input</span>
+      </div>
+      <div class="hub-pad-svg-wrap" aria-hidden="true">
+       <svg id="hub-gamepad-svg" viewBox="0 0 420 220" class="hub-gamepad-svg">
+        <!-- Controller Silhouette -->
+        <path class="pad-shell" d="M105,52 C70,52 44,78 36,125 C28,172 48,196 74,196 C92,196 105,172 122,154 L298,154 C315,172 328,196 346,196 C372,196 392,172 384,125 C376,78 350,52 315,52 Z"/>
+        <rect class="pad-bumper" data-pad-btn="l1" x="78" y="38" width="66" height="14" rx="7"/>
+        <rect class="pad-bumper" data-pad-btn="r1" x="276" y="38" width="66" height="14" rx="7"/>
+        <!-- D-Pad -->
+        <g class="pad-dpad">
+         <rect class="pad-key" data-pad-action="up" data-pad-btn="12" x="102" y="76" width="22" height="24" rx="4"/>
+         <rect class="pad-key" data-pad-action="down" data-pad-btn="13" x="102" y="120" width="22" height="24" rx="4"/>
+         <rect class="pad-key" data-pad-action="left" data-pad-btn="14" x="80" y="98" width="24" height="22" rx="4"/>
+         <rect class="pad-key" data-pad-action="right" data-pad-btn="15" x="122" y="98" width="24" height="22" rx="4"/>
+         <circle cx="113" cy="109" r="7" fill="currentColor" opacity="0.25"/>
+        </g>
+        <!-- Center Select/Start -->
+        <rect class="pad-key" data-pad-btn="8" x="174" y="102" width="24" height="12" rx="6"/>
+        <rect class="pad-key" data-pad-action="start" data-pad-btn="9" x="222" y="102" width="24" height="12" rx="6"/>
+        <text x="234" y="128" text-anchor="middle" class="pad-label">START</text>
+        <!-- Face Buttons -->
+        <g class="pad-face">
+         <circle class="pad-key" data-pad-action="y" data-pad-btn="2" cx="282" cy="108" r="13"/>
+         <text x="282" y="112" text-anchor="middle" class="pad-btn-txt">Y</text>
+         <circle class="pad-key" data-pad-action="x" data-pad-btn="3" cx="308" cy="82" r="13"/>
+         <text x="308" y="86" text-anchor="middle" class="pad-btn-txt">X</text>
+         <circle class="pad-key" data-pad-action="a" data-pad-btn="0" cx="308" cy="134" r="13"/>
+         <text x="308" y="138" text-anchor="middle" class="pad-btn-txt">A</text>
+         <circle class="pad-key" data-pad-action="b" data-pad-btn="1" cx="334" cy="108" r="13"/>
+         <text x="334" y="112" text-anchor="middle" class="pad-btn-txt">B</text>
+        </g>
+        <!-- Analog Sticks -->
+        <circle class="pad-stick-well" cx="158" cy="144" r="18"/>
+        <circle id="pad-stick-left" class="pad-stick-knob" cx="158" cy="144" r="11"/>
+        <circle class="pad-stick-well" cx="262" cy="144" r="18"/>
+        <circle id="pad-stick-right" class="pad-stick-knob" cx="262" cy="144" r="11"/>
+       </svg>
+      </div>
+      <p id="controller-status" aria-live="polite">Connect a USB or Bluetooth controller and press any button to inspect live inputs.</p>
+      <div id="gamepad-mapping-list" class="lp-mapping-list" aria-live="polite"></div>
+     </section>
+
+     <section class="lp-settings-group" aria-labelledby="keyboard-mapping-title">
+      <div class="lp-group-heading lp-mapping-heading">
+       <h2 id="keyboard-mapping-title">Key Mapper</h2>
+       <label for="controls-system">Scope<select id="controls-system" aria-label="Choose system for keyboard mapping"></select></label>
+      </div>
+      <div class="lp-profile-controls">
+       <label for="controls-profile">Preset
+        <select id="controls-profile" aria-label="Choose a keyboard preset">
+         <option value="custom">Custom mapping</option>
+         <option value="arrows">Arrows · Space / Z / X / C</option>
+         <option value="wasd">WASD · K / J / U / I</option>
+         <option value="ijkl">IJKL · Z / X / A / S</option>
+        </select>
+       </label>
+       <button id="controls-reset" class="lp-button" type="button"><svg data-lucide="replace" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Reset</span></button>
+      </div>
+      <p id="controls-scope-note">Click any action button to capture a keystroke, or pick a key from the list.</p>
+      <div id="keyboard-mapping-list" class="lp-mapping-list"></div>
+     </section>
+    </div>
+
+    <section class="lp-settings-group" aria-labelledby="touch-layout-title">
+     <div class="hub-card-head">
+      <h2 id="touch-layout-title">On-Screen Touch Overlay</h2>
+      <label class="lp-setting-toggle" for="touch-controls-toggle"><span>Show when supported</span><input id="touch-controls-toggle" type="checkbox" checked></label>
+     </div>
+     <div class="hub-touch-studio">
+      <div class="lp-touch-preview" aria-hidden="true">
+       <div class="lp-touch-preview-pad"><span>↑</span><span>←</span><span>◎</span><span>→</span><span>↓</span></div>
+       <div class="lp-touch-preview-actions"><span>X</span><span>Y</span><span>A</span><span>B</span></div>
+      </div>
+      <div class="hub-touch-copy">
+       <p>Browser, Flash, and Python titles use the custom glass touch controller with drag-to-arrange layout per game. EmulatorJS titles use the core&apos;s native virtual gamepad.</p>
+       <button id="ctl" class="lp-button" type="button" aria-pressed="false" hidden><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="ctl-label">Show screen controls</span></button>
+      </div>
+     </div>
+    </section>
+   </section>
+
+   <!-- PANEL: AUTOMATIC SETUP & RUNTIMES -->
+   <section id="panel-setup" class="lp-tabpanel lp-setup-panel" role="tabpanel" aria-labelledby="tab-setup" tabindex="0" hidden>
+    <div class="lp-library-heading lp-panel-heading">
+     <div><p class="lp-aside-label">OFFLINE &amp; DEPENDENCY MANAGER</p><h1>Setup &amp; Runtimes</h1></div>
+     <button id="setup-rescan" class="lp-button" type="button"><svg data-lucide="refresh-cw" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Scan Environment</span></button>
+    </div>
+    <p class="lp-panel-intro">Automatically verify local cores, pre-cache EmulatorJS / Ruffle / Pyodide for 100% offline play, and manage persistent system BIOS files.</p>
+
+    <div id="setup-env-grid" class="hub-setup-env-grid"></div>
+
+    <section class="lp-settings-group" aria-labelledby="setup-packs-title">
+     <div class="hub-card-head">
+      <div>
+       <h2 id="setup-packs-title">Automatic Runtime Pre-Caching</h2>
+       <p>Download and store runtime engines into offline browser cache so every supported format boots instantaneously without internet access.</p>
+      </div>
+      <button id="setup-auto-all" class="lp-primary" type="button"><svg data-lucide="zap" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Auto-Setup Essentials</span></button>
+     </div>
+     <div id="setup-progress-wrap" class="hub-setup-progress" hidden>
+      <div class="hub-setup-progress-head"><span id="setup-progress-text">Preparing…</span><span id="setup-progress-pct" class="hub-mono">0%</span></div>
+      <progress id="setup-progress-bar" max="100" value="0"></progress>
+     </div>
+     <div id="setup-packs-list" class="hub-setup-packs"></div>
+    </section>
+
+    <section class="lp-settings-group" aria-labelledby="setup-bios-title">
+     <div class="hub-card-head">
+      <div>
+       <h2 id="setup-bios-title">Persistent BIOS Vault</h2>
+       <p>Upload system firmware once. Files stay safely in IndexedDB across browser restarts and auto-attach on launch.</p>
+      </div>
+     </div>
+     <div class="hub-bios-uploader">
+      <label class="hub-ctrl-field">
+       <span>Target System</span>
+       <select id="setup-bios-system">
+        <option value="psx">PlayStation (scph5501.bin)</option>
+        <option value="segaCD">Sega CD (bios_CD_U.bin)</option>
+        <option value="segaSaturn">Sega Saturn (sega_101.bin)</option>
+        <option value="3do">3DO (panafz10.bin)</option>
+        <option value="gba">Game Boy Advance (gba_bios.bin optional)</option>
+        <option value="nds">Nintendo DS (bios7.bin / firmware)</option>
+       </select>
+      </label>
+      <label class="hub-ctrl-field">
+       <span>Select BIOS File</span>
+       <input id="setup-bios-file" type="file" accept=".bin,.rom,.bios,application/octet-stream">
+      </label>
+     </div>
+     <p id="setup-bios-status" class="lp-runtime-note" role="status"></p>
+     <ul id="setup-bios-list" class="lp-library-list"></ul>
+    </section>
+   </section>
+  </main>
+
+  <footer class="lp-bottom">
+   <span>RETROTITLES GAMEHUB <span aria-hidden="true">·</span> LOCAL HARDWARE COMPOSITOR</span>
+   <span class="lp-bottom-right"><svg data-lucide="shield-check" viewBox="0 0 24 24" aria-hidden="true"></svg>Your files stay on this device</span>
+  </footer>
  </div>
- <section class="lp-library lp-game-library" aria-labelledby="library-title">
-  <div class="lp-library-heading"><div><p class="lp-aside-label">ON THIS DEVICE</p><h2 id="library-title">Your library <span id="library-count" class="lp-library-count">0 games</span></h2></div><button id="library-add-files" class="lp-button lp-add-button" type="button" aria-label="Add files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg><span>Add games</span></button></div>
-  <div class="lp-library-tools">
-   <input id="library-search" type="search" placeholder="Search games or systems" aria-label="Search games">
-   <div class="lp-library-filters"><div id="library-system-filters" class="lp-chip-group" aria-label="Filter by system"></div><div id="library-source-filters" class="lp-chip-group" aria-label="Filter by source"></div><div id="library-collection-filters" class="lp-chip-group" aria-label="Filter by collection"></div></div>
-   <label class="lp-favorite-filter" for="library-favorites"><input id="library-favorites" type="checkbox">Favorites</label>
-   <select id="library-sort" aria-label="Sort games"><option value="recent">Recently played</option><option value="added">Recently added</option><option value="name">Name: A to Z</option></select>
-   <div class="lp-view-toggle" role="group" aria-label="Library view"><button class="lp-button" type="button" data-library-view="grid" aria-pressed="true" aria-label="Grid view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button><button class="lp-button" type="button" data-library-view="list" aria-pressed="false" aria-label="List view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h.01M3 12h.01M3 18h.01"/></svg></button></div>
-  </div>
-  <p id="library-empty" class="lp-library-empty">Your library is ready for its first game. Add a supported file, folder, or archive.</p>
-  <ul id="library-list" class="lp-game-grid" data-view="grid"></ul>
- </section>
- <details class="lp-compatibility-card">
-  <summary><span>What can I play here?</span><span class="lp-compatibility-hint">Supported formats and phone tips</span></summary>
-  <div class="lp-compatibility-content"><p>RetroTitles runs many classic console formats through EmulatorJS, plus browser games, Flash titles, and compatible web exports. ZIP and RAR archives are supported. Some systems need a BIOS file, and large games work best when this page is served over HTTPS.</p><p>Choose a game file from your phone, or select a complete game folder for web builds. Enable touch controls in Controls or Game settings. Compatibility depends on the exact game, file, browser, and device; native PC/console installs and every game are not supported.</p></div>
- </details>
- </section>
- <section id="panel-files" class="lp-tabpanel" role="tabpanel" aria-labelledby="tab-files" tabindex="0" hidden>
-  <div class="lp-library-heading lp-panel-heading"><div><p class="lp-aside-label">One list, every source</p><h1>Files</h1></div></div>
-  <p class="lp-panel-intro">Browse games linked from a local folder or saved in this browser. Folder paths stay grouped, and game files are never uploaded.</p>
- <section id="file-manager" class="lp-library lp-file-manager" aria-labelledby="file-manager-title" hidden>
-  <div class="lp-library-heading">
-   <div><p class="lp-aside-label">On this device</p><h2 id="file-manager-title">File manager</h2></div>
-   <div class="lp-file-actions"><button id="library-add" class="lp-button" type="button" hidden>Add file handle</button><button id="file-import-button" class="lp-button" type="button">Add files</button><input id="file-import-folder" class="lp-hidden-input" type="file" webkitdirectory directory multiple aria-label="Choose a folder to add"><button id="file-import-folder-button" class="lp-button" type="button">Add folder</button><button id="file-refresh" class="lp-button" type="button">Refresh</button><button id="file-delete-selected" class="lp-button" type="button" disabled>Delete selected</button></div>
-  </div>
-  <p id="file-manager-status" class="lp-library-empty" aria-live="polite">Files stay on this device, not on a server. Supported browsers link folders directly; other browsers keep a local copy for offline play. Drop files here to add them to the top level, or onto a folder to place them there.</p>
-  <div class="lp-file-filters" aria-label="Filter files">
-   <input id="file-search" type="search" placeholder="Search files…" aria-label="Search files">
-   <select id="file-system-filter" aria-label="Filter by system"><option value="">All systems</option></select>
-   <select id="file-type-filter" aria-label="Filter by file type"><option value="">All types</option></select>
-   <select id="file-source-filter" aria-label="Filter by source"><option value="">All sources</option></select>
-  </div>
-  <p id="file-empty" class="lp-library-empty">No files stored yet. Choose a file, folder, archive, or drop files to add them here.</p>
-  <ul id="file-list" class="lp-library-list"></ul>
-  <div class="lp-file-settings" aria-label="File index and offline storage actions">
-   <button id="file-rebuild" class="lp-button" type="button">Rebuild file index</button>
-   <button id="offline-storage-persist" class="lp-button" type="button" hidden>Protect offline files</button>
-   <span id="offline-storage-status" class="lp-offline-storage-status" role="status" aria-live="polite">Offline files use this browser&apos;s storage.</span>
-  </div>
- </section>
- </section>
- <section id="panel-play" class="lp-tabpanel lp-play-panel" role="tabpanel" aria-labelledby="tab-play" tabindex="0" hidden>
-  <div id="play-empty" class="lp-play-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9h12a4 4 0 0 1 3.8 5.2l-1.1 3.4a2 2 0 0 1-3.2 1l-2.1-1.6h-4.8l-2.1 1.6a2 2 0 0 1-3.2-1l-1.1-3.4A4 4 0 0 1 6 9z"/><path d="M8 11v4m-2-2h4m6-1h.01M18 14h.01"/></svg><strong>No game running. Pick one from Library.</strong></div>
- <section id="stage" class="lp-loaded" aria-label="Loaded title player" style="display:none">
-  <div class="lp-loaded-heading">
-   <div class="lp-current-title"><span class="lp-title-stamp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span><div class="lp-title-meta"><span class="lp-eyebrow">Loaded locally</span><h2 id="title-name" class="lp-loaded-title">Local title</h2></div></div>
-   <span id="title-size" class="lp-size-tag"></span>
-  </div>
-  <div class="lp-loaded-actions">
-   <button id="game-settings-open" class="lp-button" type="button" aria-haspopup="dialog" aria-controls="game-settings-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9l-1.4-1.2 1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.2a7 7 0 0 1-.1 1.8z"/></svg>Game settings</button>
-   <button id="play-touch-toggle" class="lp-button" type="button" aria-pressed="false" aria-label="Toggle touch controls" hidden>Show touch controls</button>
-   <button id="close-game" class="lp-button" type="button">Close game</button>
-   <button id="run" class="lp-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>Restart</button>
-  <button id="fs" class="lp-button" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg><span id="fs-label">Fullscreen</span></button>
-   <button id="dl" class="lp-button" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5 5 5-5m-5 5V3"/></svg>Download .html</button>
-   <button id="cp" class="lp-button" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>Copy code</button>
-  </div>
-  <p class="lp-control-help">Use the game's keyboard controls on a laptop. EmulatorJS supplies its own keyboard, gamepad, and touch input; touch devices show screen controls for other title types.</p>
-  <p id="runtime-help" class="lp-runtime-help" hidden>Use the emulator menu's Save States options to download a .state backup or choose Keep in Browser. Where browser storage is supported, the save manager below can save, load, import, and download states for this title.</p>
-  <section id="save-manager" class="lp-save-manager" aria-labelledby="save-manager-title" hidden>
-   <div class="lp-save-heading"><div><h3 id="save-manager-title">Browser saves</h3><p>Save states stored in this browser for your titles.</p></div><div class="lp-save-actions"><button id="save-now" class="lp-button" type="button" disabled>Save now</button><button id="save-import-button" class="lp-button" type="button" disabled>Import .state</button><button id="save-refresh" class="lp-button" type="button">Refresh</button><input id="save-import" class="lp-hidden-input" type="file" accept=".state,application/octet-stream" aria-label="Import a save state" disabled></div></div>
-   <p class="lp-save-warning">Browser storage can be cleared by your browser or device. Download important saves as backups.</p>
-   <p id="save-storage-status" class="lp-save-storage-status" aria-live="polite"></p>
-   <p id="save-empty" class="lp-library-empty">No browser saves found yet. Use Save now or choose Keep in Browser in the emulator's Save States menu.</p>
-   <ul id="save-list" class="lp-library-list"></ul>
-  </section>
-  <div id="player" class="lp-player"><iframe id="fr" title="Local title player" allow="autoplay; fullscreen; gamepad"></iframe><button id="fs-exit" class="lp-fullscreen-exit" type="button" aria-label="Exit fullscreen" title="Exit fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div>
-  <textarea id="code" class="lp-source" readonly aria-label="Local title source code" placeholder="Source code is available for supported HTML titles."></textarea>
- </section>
- </section>
- <section id="panel-controls" class="lp-tabpanel lp-controls-panel" role="tabpanel" aria-labelledby="tab-controls" tabindex="0" hidden>
-  <div class="lp-library-heading lp-panel-heading"><div><p class="lp-aside-label">Input configuration</p><h1>Controls</h1></div></div>
-  <section class="lp-settings-group" aria-labelledby="controller-status-title"><h2 id="controller-status-title">Controller status</h2><p id="controller-status" aria-live="polite">Checking for a connected controller…</p></section>
-  <section class="lp-settings-group" aria-labelledby="keyboard-mapping-title"><div class="lp-group-heading lp-mapping-heading"><h2 id="keyboard-mapping-title">Keyboard mapping</h2><label for="controls-system">System<select id="controls-system" aria-label="Choose system for keyboard mapping"></select></label></div><div class="lp-profile-controls"><label for="controls-profile">Keyboard preset<select id="controls-profile" aria-label="Choose a keyboard preset"><option value="custom">Custom mapping</option><option value="arrows">Arrows · Space / Z / X / C</option><option value="wasd">WASD · K / J / U / I</option><option value="ijkl">IJKL · Z / X / A / S</option></select></label><button id="controls-reset" class="lp-button" type="button"><svg data-lucide="replace" viewBox="0 0 24 24" aria-hidden="true"></svg>Reset mapping</button></div><p id="controls-scope-note">Mappings are saved per system and apply when a supported title starts.</p><div id="keyboard-mapping-list" class="lp-mapping-list"></div></section>
-  <section class="lp-settings-group" aria-labelledby="gamepad-mapping-title"><h2 id="gamepad-mapping-title">Gamepad mapping</h2><p>EmulatorJS uses its core’s built-in gamepad bindings. Use the in-game emulator menu to remap buttons for the current system.</p><div id="gamepad-mapping-list" class="lp-mapping-list" aria-live="polite"></div></section>
-  <section class="lp-settings-group" aria-labelledby="touch-layout-title"><h2 id="touch-layout-title">Touch controls</h2><div class="lp-touch-preview" aria-hidden="true"><div class="lp-touch-preview-pad"><span>↑</span><span>←</span><span>◎</span><span>→</span><span>↓</span></div><div class="lp-touch-preview-actions"><span>A</span><span>B</span><span>X</span><span>Y</span></div></div><label class="lp-setting-toggle" for="touch-controls-toggle"><span>Show touch controls when supported</span><input id="touch-controls-toggle" type="checkbox" checked></label><p>Your preference is saved on this device. In supported browser and Flash titles, open the touch-control Settings button, choose Arrange controls, then drag the pad and buttons. Each game keeps its own layout.</p><button id="ctl" class="lp-button" type="button" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></svg><span id="ctl-label">Show screen controls</span></button></section>
- </section>
-</main>
-<footer class="lp-bottom"><span>RETROTITLES <span aria-hidden="true">·</span> BROWSER-BASED PLAYER</span><span class="lp-bottom-right"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Your local files stay in your browser</span></footer>
 </div>
+
+<!-- SETTINGS DIALOG -->
 <dialog id="settings-dialog" class="lp-settings-dialog" aria-labelledby="settings-title">
  <form method="dialog" class="lp-settings-sheet">
   <header class="lp-settings-heading"><div><p class="lp-aside-label">Preferences</p><h1 id="settings-title">Settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close settings">×</button></header>
   <div class="lp-settings-content">
-   <section class="lp-settings-group" aria-labelledby="general-settings-title"><h2 id="general-settings-title">General</h2><p>Files and game data stay in this browser on your device.</p></section>
-   <section class="lp-settings-group" aria-labelledby="player-filter-settings-title"><h2 id="player-filter-settings-title">Player visual filters</h2><label class="lp-setting-row" for="player-visual-filter"><span>Color filter</span><select id="player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label><p>Applies a CSS filter to the entire player iframe, including embedded videos and cross-origin games. Browsers may accelerate these effects with the GPU, but choose the renderer themselves.</p></section>
-   <section class="lp-settings-group" aria-labelledby="emulation-settings-title"><h2 id="emulation-settings-title">Emulation</h2><label class="lp-system-choice lp-setting-row" for="core-select"><span>Default system</span><select id="core-select" aria-label="Choose emulator system"><option value="">Auto detect</option><option value="nes">Nintendo Entertainment System</option><option value="snes">Super Nintendo</option><option value="gb">Game Boy / Game Boy Color</option><option value="gba">Game Boy Advance</option><option value="n64">Nintendo 64</option><option value="nds">Nintendo DS</option><option value="segaMD">Sega Mega Drive / Genesis</option><option value="segaMS">Sega Master System</option><option value="segaGG">Sega Game Gear</option><option value="segaCD">Sega CD</option><option value="sega32x">Sega 32X</option><option value="atari5200">Atari 5200</option><option value="atari2600">Atari 2600</option><option value="atari7800">Atari 7800</option><option value="vb">Virtual Boy</option><option value="coleco">ColecoVision</option><option value="lynx">Atari Lynx</option><option value="ngp">Neo Geo Pocket</option><option value="pce">PC Engine / TurboGrafx-16</option><option value="ws">WonderSwan</option><option value="jaguar">Atari Jaguar</option><option value="psx">PlayStation</option><option value="psp">PlayStation Portable</option><option value="segaSaturn">Sega Saturn</option><option value="3do">3DO</option><option value="arcade">Arcade</option><option value="mame">MAME</option><option value="amiga">Amiga</option><option value="c64">Commodore 64</option><option value="c128">Commodore 128</option><option value="pet">Commodore PET</option><option value="plus4">Commodore Plus/4</option><option value="vic20">Commodore VIC-20</option><option value="dos">DOS</option><option value="81">ZX81</option><option value="fuse">ZX Spectrum</option><option value="cap32">Amstrad CPC</option><option value="crocods">Amstrad CPC (CrocoDS)</option><option value="same_cdi">CD-i</option></select></label><label class="lp-setting-toggle" for="local-runtime"><span>Use local runtimes when available</span><input id="local-runtime" type="checkbox"></label><p id="runtime-note" class="lp-runtime-note" hidden>Local mode reads dependencies from the runtime/ folder. See README for the required asset layout.</p></section>
-   <section class="lp-settings-group" aria-labelledby="controls-settings-title"><h2 id="controls-settings-title">Controls</h2><p>Configure keyboard mappings, controller status, and touch controls in the <button id="settings-controls-link" class="lp-inline-link" type="button">Controls tab</button>.</p></section>
-   <section class="lp-settings-group" aria-labelledby="bios-settings-title"><h2 id="bios-settings-title">BIOS files</h2><p>Optional BIOS files are used only on this device for systems that require them.</p><label class="lp-setting-row" for="bios-system"><span>System</span><select id="bios-system"><option value="psx">PlayStation</option><option value="segaCD">Sega CD</option><option value="segaSaturn">Sega Saturn</option><option value="3do">3DO</option></select></label><label class="lp-setting-row" for="bios-file"><span>Choose BIOS file</span><input id="bios-file" type="file" accept=".bin,.rom,.bios,application/octet-stream"></label><p id="bios-status" class="lp-runtime-note" role="status">Uploaded BIOS files remain available until this page is closed.</p></section>
-   <section class="lp-settings-group" aria-labelledby="display-settings-title"><h2 id="display-settings-title">Display / Upscaling</h2><label class="lp-setting-row" for="renderer-setting"><span>Renderer</span><select id="renderer-setting"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label><label class="lp-setting-row" for="emulator-shader"><span>Default shader</span><select id="emulator-shader" aria-label="Choose emulator graphics shader"><option value="disabled">Default</option></select></label><label class="lp-setting-row lp-custom-shader-row" for="custom-shader"><span>Custom shader key</span><input id="custom-shader" type="text" placeholder="Enter a runtime shader key"></label><div id="system-shader-overrides" class="lp-system-overrides"></div><label class="lp-setting-row" for="upscale-filter"><span>Upscaling filter</span><select id="upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label><label class="lp-setting-row" for="display-scale"><span>Display size</span><select id="display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label><label class="lp-setting-row" for="aspect-ratio"><span>Aspect ratio</span><select id="aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label><label class="lp-setting-toggle" for="integer-scaling"><span>Integer scaling</span><input id="integer-scaling" type="checkbox"></label><label class="lp-setting-toggle" for="vsync-setting"><span>VSync</span><input id="vsync-setting" type="checkbox" checked></label><label class="lp-setting-toggle" for="performance-overlay"><span>Performance overlay (FPS)</span><input id="performance-overlay" type="checkbox"></label><label class="lp-setting-toggle" for="pause-on-hidden"><span>Pause when window is hidden</span><input id="pause-on-hidden" type="checkbox"></label><label class="lp-setting-toggle" for="mute-on-hidden"><span>Mute when window is hidden</span><input id="mute-on-hidden" type="checkbox"></label><p class="lp-runtime-note">Auto uses the browser's smooth canvas scaling; nearest neighbor preserves hard pixel edges. Display preferences also apply to canvas-based local iframe titles when accessible. Browser playback cannot add AMD FSR, frame generation, or native HDR.</p></section>
-   <section class="lp-settings-group" aria-labelledby="storage-settings-title"><h2 id="storage-settings-title">Storage</h2><p>Manage indexed files in the Files tab. Browser saves stay with each active game in Play.</p><button id="settings-files-link" class="lp-inline-link" type="button">Open Files</button></section>
-   <section class="lp-settings-group" aria-labelledby="backup-title"><h2 id="backup-title">Portable backup</h2><p>Export your favorites, collections, covers, settings, control mappings, and browser save states to a ZIP. Your data stays on this device unless you choose where to save the file.</p><label class="lp-setting-toggle" for="backup-include-saves"><span>Include browser save states</span><input id="backup-include-saves" type="checkbox" checked></label><label class="lp-setting-toggle" for="backup-include-files"><span>Include locally copied library files</span><input id="backup-include-files" type="checkbox"></label><p>Library files are excluded by default. Directly linked files are not copied into backups.</p><div class="lp-backup-actions"><button id="backup-export" class="lp-button" type="button"><svg data-lucide="archive" viewBox="0 0 24 24" aria-hidden="true"></svg>Download backup</button><button id="backup-restore" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg>Restore backup</button><input id="backup-import-file" class="lp-hidden-input" type="file" accept=".zip,application/zip,application/x-zip-compressed" aria-label="Choose a RetroTitles backup"></div><label class="lp-setting-toggle" for="backup-replace-saves"><span>Replace matching save states on restore</span><input id="backup-replace-saves" type="checkbox"></label><p id="backup-status" class="lp-runtime-note" role="status" aria-live="polite">Backups are created locally and never uploaded.</p></section>
-   <section class="lp-settings-group" aria-labelledby="advanced-settings-title"><h2 id="advanced-settings-title">Advanced</h2><p>Single-file ZIP and system selection are available while adding a title in Library. Native desktop runtimes cannot run inside this page's browser player; choose a browser-compatible game export.</p></section>
-   <section class="lp-settings-group lp-danger-zone" aria-labelledby="danger-zone-title"><h2 id="danger-zone-title">Danger Zone</h2><p>Clears cached runtime assets and unregisters the local streaming service. Your indexed files and browser saves are not deleted.</p><button id="runtime-cache-clear" class="lp-button lp-danger-button" type="button">Clear runtime cache</button></section>
-   <section class="lp-settings-group lp-danger-zone" aria-labelledby="delete-all-title"><h2 id="delete-all-title">Delete all local data</h2><p>Removes indexed game files and file handles, browser and EmulatorJS saves, local settings, EmulatorJS caches, and cached runtime assets. It does not delete files on your computer or assets in the site’s runtime folder.</p><button id="delete-all-data" class="lp-button lp-danger-button" type="button">Delete all local data…</button><p id="delete-all-status" role="status" aria-live="polite"></p></section>
+   <section class="lp-settings-group" aria-labelledby="general-settings-title"><h2 id="general-settings-title">General</h2><p>Files, BIOS firmware, upscaling profiles, and save states remain strictly local inside your browser.</p></section>
+   <section class="lp-settings-group" aria-labelledby="player-filter-settings-title"><h2 id="player-filter-settings-title">Legacy Iframe Filter</h2><label class="lp-setting-row" for="player-visual-filter"><span>Color filter</span><select id="player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label><p>Optional CSS filter stacked with the WebGL2 Auto-HDR pipeline.</p></section>
+   <section class="lp-settings-group" aria-labelledby="emulation-settings-title"><h2 id="emulation-settings-title">Emulation &amp; Runtimes</h2><label class="lp-system-choice lp-setting-row" for="core-select"><span>Default system</span><select id="core-select" aria-label="Choose emulator system"><option value="">Auto detect</option><option value="nes">Nintendo Entertainment System</option><option value="snes">Super Nintendo</option><option value="gb">Game Boy / Game Boy Color</option><option value="gba">Game Boy Advance</option><option value="n64">Nintendo 64</option><option value="nds">Nintendo DS</option><option value="segaMD">Sega Mega Drive / Genesis</option><option value="segaMS">Sega Master System</option><option value="segaGG">Sega Game Gear</option><option value="segaCD">Sega CD</option><option value="sega32x">Sega 32X</option><option value="atari5200">Atari 5200</option><option value="atari2600">Atari 2600</option><option value="atari7800">Atari 7800</option><option value="vb">Virtual Boy</option><option value="coleco">ColecoVision</option><option value="lynx">Atari Lynx</option><option value="ngp">Neo Geo Pocket</option><option value="pce">PC Engine / TurboGrafx-16</option><option value="ws">WonderSwan</option><option value="jaguar">Atari Jaguar</option><option value="psx">PlayStation</option><option value="psp">PlayStation Portable</option><option value="segaSaturn">Sega Saturn</option><option value="3do">3DO</option><option value="arcade">Arcade</option><option value="mame">MAME</option><option value="amiga">Amiga</option><option value="c64">Commodore 64</option><option value="c128">Commodore 128</option><option value="pet">Commodore PET</option><option value="plus4">Commodore Plus/4</option><option value="vic20">Commodore VIC-20</option><option value="dos">DOS</option><option value="81">ZX81</option><option value="fuse">ZX Spectrum</option><option value="cap32">Amstrad CPC</option><option value="crocods">Amstrad CPC (CrocoDS)</option><option value="same_cdi">CD-i</option></select></label><label class="lp-setting-toggle" for="local-runtime"><span>Use local runtimes when available</span><input id="local-runtime" type="checkbox"></label><p id="runtime-note" class="lp-runtime-note" hidden>Local mode reads dependencies directly from runtime/. Check Setup &amp; Runtimes to verify or pre-cache cores.</p></section>
+   <section class="lp-settings-group" aria-labelledby="controls-settings-title"><h2 id="controls-settings-title">Controls</h2><p>Remap keyboard keys, test gamepads live, and customize touch controls in the <button id="settings-controls-link" class="lp-inline-link" type="button">Controls Studio</button>.</p></section>
+   <section class="lp-settings-group" aria-labelledby="bios-settings-title"><h2 id="bios-settings-title">Quick BIOS Upload</h2><p>BIOS files uploaded here are stored persistently in IndexedDB.</p><label class="lp-setting-row" for="bios-system"><span>System</span><select id="bios-system"><option value="psx">PlayStation</option><option value="segaCD">Sega CD</option><option value="segaSaturn">Sega Saturn</option><option value="3do">3DO</option></select></label><label class="lp-setting-row" for="bios-file"><span>Choose BIOS file</span><input id="bios-file" type="file" accept=".bin,.rom,.bios,application/octet-stream"></label><p id="bios-status" class="lp-runtime-note" role="status">Saved BIOS files stay available across reloads.</p></section>
+   <section class="lp-settings-group" aria-labelledby="display-settings-title"><h2 id="display-settings-title">Display / Upscaling</h2><label class="lp-setting-row" for="renderer-setting"><span>Core Renderer</span><select id="renderer-setting"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label><label class="lp-setting-row" for="emulator-shader"><span>Core Default Shader</span><select id="emulator-shader" aria-label="Choose emulator graphics shader"><option value="disabled">Default</option></select></label><label class="lp-setting-row lp-custom-shader-row" for="custom-shader"><span>Custom shader key</span><input id="custom-shader" type="text" placeholder="Enter a runtime shader key"></label><div id="system-shader-overrides" class="lp-system-overrides"></div><label class="lp-setting-row" for="upscale-filter"><span>Upscaling filter</span><select id="upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label><label class="lp-setting-row" for="display-scale"><span>Display size</span><select id="display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label><label class="lp-setting-row" for="aspect-ratio"><span>Aspect ratio</span><select id="aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label><label class="lp-setting-toggle" for="integer-scaling"><span>Integer scaling</span><input id="integer-scaling" type="checkbox"></label><label class="lp-setting-toggle" for="vsync-setting"><span>VSync</span><input id="vsync-setting" type="checkbox" checked></label><label class="lp-setting-toggle" for="performance-overlay"><span>Core FPS overlay</span><input id="performance-overlay" type="checkbox"></label><label class="lp-setting-toggle" for="pause-on-hidden"><span>Pause when window is hidden</span><input id="pause-on-hidden" type="checkbox"></label><label class="lp-setting-toggle" for="mute-on-hidden"><span>Mute when window is hidden</span><input id="mute-on-hidden" type="checkbox"></label></section>
+   <section class="lp-settings-group" aria-labelledby="storage-settings-title"><h2 id="storage-settings-title">Storage</h2><p>Manage indexed files in the Files tab. Save states stay with each active game in Play Stage.</p><button id="settings-files-link" class="lp-inline-link" type="button">Open Files</button></section>
+   <section class="lp-settings-group" aria-labelledby="backup-title"><h2 id="backup-title">Portable backup</h2><p>Export favorites, collections, covers, settings, control mappings, and save states to a ZIP archive.</p><label class="lp-setting-toggle" for="backup-include-saves"><span>Include browser save states</span><input id="backup-include-saves" type="checkbox" checked></label><label class="lp-setting-toggle" for="backup-include-files"><span>Include locally copied library files</span><input id="backup-include-files" type="checkbox"></label><div class="lp-backup-actions"><button id="backup-export" class="lp-button" type="button"><svg data-lucide="archive" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Download backup</span></button><button id="backup-restore" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Restore backup</span></button><input id="backup-import-file" class="lp-hidden-input" type="file" accept=".zip,application/zip,application/x-zip-compressed" aria-label="Choose a RetroTitles backup"></div><label class="lp-setting-toggle" for="backup-replace-saves"><span>Replace matching save states on restore</span><input id="backup-replace-saves" type="checkbox"></label><p id="backup-status" class="lp-runtime-note" role="status" aria-live="polite">Backups are created locally and never uploaded.</p></section>
+   <section class="lp-settings-group lp-danger-zone" aria-labelledby="danger-zone-title"><h2 id="danger-zone-title">Danger Zone</h2><p>Clears cached runtime assets and unregisters the streaming service worker.</p><button id="runtime-cache-clear" class="lp-button lp-danger-button" type="button">Clear runtime cache</button></section>
+   <section class="lp-settings-group lp-danger-zone" aria-labelledby="delete-all-title"><h2 id="delete-all-title">Delete all local data</h2><p>Removes indexed files, BIOS vault, saves, settings, and runtime caches from this browser.</p><button id="delete-all-data" class="lp-button lp-danger-button" type="button">Delete all local data…</button><p id="delete-all-status" role="status" aria-live="polite"></p></section>
   </div>
  </form>
 </dialog>
+
+<!-- GAME SETTINGS DIALOG -->
 <dialog id="game-settings-dialog" class="lp-settings-dialog lp-game-settings-dialog" aria-labelledby="game-settings-title">
  <form method="dialog" class="lp-settings-sheet">
   <header class="lp-settings-heading"><div><p class="lp-aside-label">Current session</p><h1 id="game-settings-title">Game settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close game settings">×</button></header>
   <div class="lp-settings-content">
    <p id="game-settings-status" class="lp-runtime-note" role="status">Settings apply to the active title when supported.</p>
    <section class="lp-settings-group" aria-labelledby="game-display-title">
-    <h2 id="game-display-title">Display / Upscaling</h2>
-    <label class="lp-setting-row" for="game-player-visual-filter"><span>Video-style color filter</span><select id="game-player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label>
-    <label class="lp-setting-row" for="game-shader"><span>Shader</span><select id="game-shader"><option value="default">Use saved default</option></select></label>
+    <h2 id="game-display-title">Display / Scaling</h2>
+    <label class="lp-setting-row" for="game-player-visual-filter"><span>Legacy iframe filter</span><select id="game-player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label>
+    <label class="lp-setting-row" for="game-shader"><span>Core shader</span><select id="game-shader"><option value="default">Use saved default</option></select></label>
     <label class="lp-setting-row" for="game-custom-shader"><span>Custom shader key</span><input id="game-custom-shader" type="text" placeholder="Enter a runtime shader key"></label>
-    <label class="lp-setting-row" for="game-renderer"><span>Renderer</span><select id="game-renderer"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label>
+    <label class="lp-setting-row" for="game-renderer"><span>Core renderer</span><select id="game-renderer"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label>
     <label class="lp-setting-toggle" for="game-vsync"><span>VSync</span><input id="game-vsync" type="checkbox"></label>
-    <label class="lp-setting-toggle" for="game-fps"><span>FPS overlay</span><input id="game-fps" type="checkbox"></label>
-    <label class="lp-setting-row" for="game-upscale-filter"><span>Upscaling filter</span><select id="game-upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label>
+    <label class="lp-setting-toggle" for="game-fps"><span>Core FPS overlay</span><input id="game-fps" type="checkbox"></label>
+    <label class="lp-setting-row" for="game-upscale-filter"><span>Canvas scaling filter</span><select id="game-upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label>
     <label class="lp-setting-row" for="game-display-scale"><span>Display size</span><select id="game-display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label>
     <label class="lp-setting-row" for="game-aspect-ratio"><span>Aspect ratio</span><select id="game-aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label>
     <label class="lp-setting-toggle" for="game-integer-scaling"><span>Integer scaling</span><input id="game-integer-scaling" type="checkbox"></label>
     <label class="lp-setting-toggle" for="game-pause-on-hidden"><span>Pause when window is hidden</span><input id="game-pause-on-hidden" type="checkbox"></label>
     <label class="lp-setting-toggle" for="game-mute-on-hidden"><span>Mute when window is hidden</span><input id="game-mute-on-hidden" type="checkbox"></label>
-    <p class="lp-setting-note">Video-style filters affect the whole player iframe and may use browser GPU acceleration. Upscaling, size, and aspect-ratio changes apply to EmulatorJS and accessible local iframe canvases. EmulatorJS shaders, renderer, VSync, and FPS controls affect EmulatorJS titles only; WebGL2 changes require a restart. Browser playback cannot add AMD FSR, frame generation, or native HDR.</p>
    </section>
    <section class="lp-settings-group" aria-labelledby="game-audio-title">
     <h2 id="game-audio-title">Audio</h2>
     <label class="lp-setting-toggle" for="game-mute"><span>Mute</span><input id="game-mute" type="checkbox"></label>
     <label class="lp-setting-row" for="game-volume"><span>Volume</span><input id="game-volume" type="range" min="0" max="100" step="1" value="50"></label>
-    <p id="game-audio-note">Audio controls apply to EmulatorJS and standard audio/video elements. Some web titles manage their own audio.</p>
+    <p id="game-audio-note">Audio controls apply to EmulatorJS and media elements.</p>
    </section>
    <section class="lp-settings-group" aria-labelledby="game-controls-title">
     <h2 id="game-controls-title">Controls</h2>
     <label class="lp-setting-toggle" for="game-touch-controls"><span>Touch controls</span><input id="game-touch-controls" type="checkbox"></label>
-    <button id="game-controls-link" class="lp-button" type="button">Configure keyboard and controller</button>
+    <button id="game-controls-link" class="lp-button" type="button">Open Controls Studio</button>
    </section>
    <section class="lp-settings-group" aria-labelledby="game-saves-title">
     <h2 id="game-saves-title">Save states</h2>
-    <p>Save states are available for EmulatorJS titles when browser storage is supported.</p>
     <div class="lp-game-settings-actions"><button id="game-save-now" class="lp-button" type="button">Save now</button><button id="game-open-saves" class="lp-button" type="button">Manage saves</button></div>
    </section>
   </div>
  </form>
 </dialog>
+
+<!-- GAME DETAILS DIALOG -->
 <dialog id="game-details-dialog" class="lp-settings-dialog lp-game-details-dialog" aria-labelledby="game-details-title">
  <form id="game-details-form" class="lp-settings-sheet">
   <header class="lp-settings-heading"><div><p class="lp-aside-label">Your library</p><h1 id="game-details-title">Game details</h1></div><button id="game-details-close" class="lp-settings-close" type="button" aria-label="Close game details"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button></header>
   <div class="lp-settings-content">
-   <section class="lp-settings-group" aria-labelledby="game-details-fields-title"><h2 id="game-details-fields-title">Personalize this title</h2><label class="lp-setting-row" for="game-details-name"><span>Display name</span><input id="game-details-name" type="text" maxlength="120" autocomplete="off"></label><label class="lp-setting-row" for="game-details-tags"><span>Tags</span><input id="game-details-tags" type="text" maxlength="256" placeholder="arcade, co-op, favorite"></label><label class="lp-setting-row" for="game-details-collections"><span>Collections</span><input id="game-details-collections" type="text" maxlength="256" placeholder="Weekend picks, Platformers"></label><label class="lp-setting-row" for="game-details-cover"><span>Cover image</span><input id="game-details-cover" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><img id="game-details-cover-preview" class="lp-game-details-cover-preview" alt="" hidden><label class="lp-setting-toggle" for="game-details-remove-cover"><span>Remove saved cover image</span><input id="game-details-remove-cover" type="checkbox"></label><p>Names, tags, collections, and cover art are saved only in this browser.</p><p id="game-details-status" role="status" aria-live="polite"></p></section>
-   <div class="lp-backup-actions"><button id="game-details-cancel" class="lp-button" type="button">Cancel</button><button class="lp-button lp-details-save" type="submit"><svg data-lucide="save" viewBox="0 0 24 24" aria-hidden="true"></svg>Save details</button></div>
+   <section class="lp-settings-group" aria-labelledby="game-details-fields-title"><h2 id="game-details-fields-title">Personalize this title</h2><label class="lp-setting-row" for="game-details-name"><span>Display name</span><input id="game-details-name" type="text" maxlength="120" autocomplete="off"></label><label class="lp-setting-row" for="game-details-tags"><span>Tags</span><input id="game-details-tags" type="text" maxlength="256" placeholder="arcade, co-op, favorite"></label><label class="lp-setting-row" for="game-details-collections"><span>Collections</span><input id="game-details-collections" type="text" maxlength="256" placeholder="Weekend picks, Platformers"></label><label class="lp-setting-row" for="game-details-cover"><span>Cover image</span><input id="game-details-cover" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><img id="game-details-cover-preview" class="lp-game-details-cover-preview" alt="" hidden><label class="lp-setting-toggle" for="game-details-remove-cover"><span>Remove saved cover image</span><input id="game-details-remove-cover" type="checkbox"></label><p id="game-details-status" role="status" aria-live="polite"></p></section>
+   <div class="lp-backup-actions"><button id="game-details-cancel" class="lp-button" type="button">Cancel</button><button class="lp-button lp-details-save" type="submit"><svg data-lucide="save" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Save details</span></button></div>
   </div>
  </form>
 </dialog>
-</div>
+
+<!-- INTERACTIVE SYSTEM PICKER MODAL -->
+<dialog id="setup-picker-dialog" class="lp-settings-dialog hub-compact-dialog" aria-labelledby="setup-picker-title">
+ <div class="lp-settings-sheet">
+  <header class="lp-settings-heading">
+   <div><p class="lp-aside-label">AUTO-SETUP</p><h1 id="setup-picker-title">Select System</h1></div>
+   <button id="setup-picker-close" class="lp-settings-close" type="button" aria-label="Cancel selection">×</button>
+  </header>
+  <div class="lp-settings-content">
+   <p id="setup-picker-desc">Choose which system core should launch this file.</p>
+   <label class="lp-setting-row" for="setup-picker-select">
+    <span>Target Platform</span>
+    <select id="setup-picker-select"></select>
+   </label>
+   <div class="lp-backup-actions">
+    <button id="setup-picker-cancel" class="lp-button" type="button">Cancel</button>
+    <button id="setup-picker-confirm" class="lp-primary" type="button"><svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Launch Title</span></button>
+   </div>
+  </div>
+ </div>
+</dialog>
+
+<!-- INLINE BIOS PROMPT MODAL -->
+<dialog id="bios-prompt-dialog" class="lp-settings-dialog hub-compact-dialog" aria-labelledby="bios-prompt-title">
+ <div class="lp-settings-sheet">
+  <header class="lp-settings-heading">
+   <div><p class="lp-aside-label">FIRMWARE REQUIRED</p><h1 id="bios-prompt-title">BIOS Required</h1></div>
+   <button id="bios-prompt-close" class="lp-settings-close" type="button" aria-label="Close">×</button>
+  </header>
+  <div class="lp-settings-content">
+   <p id="bios-prompt-desc">Select the required BIOS file from your device.</p>
+   <label class="lp-setting-row" for="bios-prompt-input">
+    <span>Choose BIOS file</span>
+    <input id="bios-prompt-input" type="file" accept=".bin,.rom,.bios,application/octet-stream">
+   </label>
+   <div class="lp-backup-actions">
+    <button id="bios-prompt-cancel" class="lp-button" type="button">Cancel Launch</button>
+   </div>
+  </div>
+ </div>
+</dialog>
 <script>(()=>{var _e=class{constructor(l){this.buffers=[],this.pos=0,this.size=0,l&&(this.buffers.push(l),this.size=l.byteLength,this.pos=0)}read(l){if(this.flatten(),l+this.pos>this.size)return null;let i=this.pos;return this.pos+=l,this.buffers[0].slice(i,this.pos)}readAll(){return this.flatten(),this.buffers[0]||new Uint8Array}write(l){return this.buffers.push(l),this.size+=l.byteLength,this.pos+=l.byteLength,!0}tell(){return this.pos}seek(l,i){let h=this.pos;return i==="SET"?h=l:i==="CUR"?h+=l:h=this.size-l,h<0||h>this.size?!1:(this.pos=h,!0)}flatten(){if(this.buffers.length<=1)return;let l=new Uint8Array(this.size),i=0;for(let h of this.buffers)l.set(h,i),i+=h.byteLength;this.buffers=[l]}};var mi={0:"ERAR_SUCCESS",10:"ERAR_END_ARCHIVE",11:"ERAR_NO_MEMORY",12:"ERAR_BAD_DATA",13:"ERAR_BAD_ARCHIVE",14:"ERAR_UNKNOWN_FORMAT",15:"ERAR_EOPEN",16:"ERAR_ECREATE",17:"ERAR_ECLOSE",18:"ERAR_EREAD",19:"ERAR_EWRITE",20:"ERAR_SMALL_BUF",21:"ERAR_UNKNOWN",22:"ERAR_MISSING_PASSWORD",23:"ERAR_EREFERENCE",24:"ERAR_BAD_PASSWORD"},wi={ERAR_NO_MEMORY:"Not enough memory",ERAR_BAD_DATA:"Archive header or data are damaged",ERAR_BAD_ARCHIVE:"File is not RAR archive",ERAR_UNKNOWN_FORMAT:"Unknown archive format",ERAR_EOPEN:"File open error",ERAR_ECREATE:"File create error",ERAR_ECLOSE:"File close error",ERAR_EREAD:"File read error",ERAR_EWRITE:"File write error",ERAR_SMALL_BUF:"Buffer for archive comment is too small, comment truncated",ERAR_UNKNOWN:"Unknown error",ERAR_MISSING_PASSWORD:"Password for encrypted file or header is not specified",ERAR_EREFERENCE:"Cannot open file source for reference record",ERAR_BAD_PASSWORD:"Wrong password is specified"},Xe=class extends Error{constructor(l,i,h){super(i),this.reason=l,this.file=h}},Ce=class{constructor(l,i=""){this.unrar=l,this._password=i,this._archive=null}getFileList(){let l=this.openArc(!0);function*i(){for(;;){let h=this.processNextFile(()=>!0);if(h==="ERAR_END_ARCHIVE")break;yield h.fileHeader}this.closeArc()}return{arcHeader:l,fileHeaders:i.call(this)}}extract({files:l,password:i}={}){let h=this.openArc(!1,i);function*v(){let E=0;for(;;){let V=()=>!1;if(Array.isArray(l)){if(E===l.length)break;V=({name:W})=>!l.includes(W)}else l&&(V=W=>!l(W));let U=this.processNextFile(V);if(U==="ERAR_END_ARCHIVE")break;U.extraction!=="skipped"&&(E++,yield{fileHeader:U.fileHeader})}this.closeArc()}return{arcHeader:h,files:v.call(this)}}fileCreated(l){}close(l){this.closeFile(l)}openArc(l,i){this._archive=new this.unrar.RarArchive;let h=this._archive.open(this._filePath,i||this._password,l);if(h.state.errCode!==0)throw this.getFailException(h.state.errCode,h.state.errType);return{comment:h.comment,flags:{volume:(h.flags&1)!==0,lock:(h.flags&4)!==0,solid:(h.flags&8)!==0,authInfo:(h.flags&32)!==0,recoveryRecord:(h.flags&64)!==0,headerEncrypted:(h.flags&128)!==0}}}processNextFile(l){function i(W){let ne=[5,6,5,5,4,7],$=[];for(let P of ne)$.push(W&(1<<P)-1),W>>=P;$=$.reverse();let X=P=>P<10?"0"+P:""+P;return`${1980+$[0]}-${X($[1])}-${X($[2])}T${X($[3])}:${X($[4])}:${X($[5]*2)}.000`}function h(W){return{48:"Storing",49:"Fastest",50:"Fast",51:"Normal",52:"Good",53:"Best"}[W]||"Unknown"}let v=this._archive.getFileHeader();if(v.state.errCode===10)return"ERAR_END_ARCHIVE";if(v.state.errCode!==0)throw this.getFailException(v.state.errCode,v.state.errType);let E={name:v.name,flags:{encrypted:(v.flags&4)!==0,solid:(v.flags&16)!==0,directory:(v.flags&32)!==0},packSize:v.packSize,unpSize:v.unpSize,crc:v.crc,time:i(v.time),unpVer:`${Math.floor(v.unpVer/10)}.${v.unpVer%10}`,method:h(v.method),comment:v.comment},V=l(E),U=this._archive.readFile(V);if(U.errCode!==0)throw this.getFailException(U.errCode,U.errType,E.name);return{fileHeader:E,extraction:V?"skipped":"extracted"}}closeArc(){this._archive.delete(),this._archive=null}getFailException(l,i,h){let v=mi[l];return this.closeArc(),new Xe(v,wi[v],h)}};var Fe=class extends Ce{constructor(l,i,h){super(l,h),this.dataFiles={},this.dataFileMap={},this.currentFd=1;let v={file:new _e(new Uint8Array(i)),fd:this.currentFd++};this._filePath="_defaultUnrarJS_.rar",this.dataFiles[this._filePath]=v,this.dataFileMap[v.fd]=this._filePath}extract(l={}){let{arcHeader:i,files:h}=super.extract(l);function*v(){for(let E of h)E.fileHeader.flags.directory||(E.extraction=this.dataFiles[this.getExtractedFileName(E.fileHeader.name)].file.readAll()),yield E}return{arcHeader:i,files:v.call(this)}}getExtractedFileName(l){return`*Extracted*/${l}`}open(l){let i=this.dataFiles[l];return i?i.fd:0}create(l){let i=this.currentFd++;return this.dataFiles[this.getExtractedFileName(l)]={file:new _e,fd:this.currentFd++},this.dataFileMap[i]=this.getExtractedFileName(l),i}closeFile(l){let i=this.dataFiles[this.dataFileMap[l]];i&&i.file.seek(0,"SET")}read(l,i,h){let v=this.dataFiles[this.dataFileMap[l]];if(!v)return-1;let E=v.file.read(h);return E===null?-1:(this.unrar.HEAPU8.set(E,i),E.byteLength)}write(l,i,h){let v=this.dataFiles[this.dataFileMap[l]];return v?(v.file.write(this.unrar.HEAPU8.slice(i,i+h)),!0):!1}tell(l){let i=this.dataFiles[this.dataFileMap[l]];return i?i.file.tell():-1}seek(l,i,h){let v=this.dataFiles[this.dataFileMap[l]];return v?v.file.seek(i,h):!1}};var Ri=(()=>{var j=typeof document<"u"&&document.currentScript?document.currentScript.src:void 0;return(function(i){i=i||{};var i=typeof i<"u"?i:{},h,v;i.ready=new Promise(function(t,e){h=t,v=e});var E=Object.assign({},i),V=[],U="./this.program",W=(t,e)=>{throw e},ne=typeof window=="object",$=typeof importScripts=="function",X=typeof process=="object"&&typeof process.versions=="object"&&typeof process.versions.node=="string",P="";function Vt(t){return i.locateFile?i.locateFile(t,P):P+t}var zt,Pe,$e,Bt;(ne||$)&&($?P=self.location.href:typeof document<"u"&&document.currentScript&&(P=document.currentScript.src),j&&(P=j),P.indexOf("blob:")!==0?P=P.substr(0,P.replace(/[?#].*/,"").lastIndexOf("/")+1):P="",zt=t=>{var e=new XMLHttpRequest;return e.open("GET",t,!1),e.send(null),e.responseText},$&&($e=t=>{var e=new XMLHttpRequest;return e.open("GET",t,!1),e.responseType="arraybuffer",e.send(null),new Uint8Array(e.response)}),Pe=(t,e,r)=>{var n=new XMLHttpRequest;n.open("GET",t,!0),n.responseType="arraybuffer",n.onload=()=>{if(n.status==200||n.status==0&&n.response){e(n.response);return}r()},n.onerror=r,n.send(null)},Bt=t=>document.title=t);var bi=i.print||console.log.bind(console),ie=i.printErr||console.warn.bind(console);Object.assign(i,E),E=null,i.arguments&&(V=i.arguments),i.thisProgram&&(U=i.thisProgram),i.quit&&(W=i.quit);var Je=0,S=t=>{Je=t},Gt=()=>Je,ae;i.wasmBinary&&(ae=i.wasmBinary);var Ai=i.noExitRuntime||!0;typeof WebAssembly!="object"&&se("no native wasm support detected");var ge,Qe=!1,Yt;function qt(t,e){t||se(e)}var et=typeof TextDecoder<"u"?new TextDecoder("utf8"):void 0;function Kt(t,e,r){for(var n=e+r,a=e;t[a]&&!(a>=n);)++a;if(a-e>16&&t.buffer&&et)return et.decode(t.subarray(e,a));for(var o="";e<a;){var u=t[e++];if(!(u&128)){o+=String.fromCharCode(u);continue}var s=t[e++]&63;if((u&224)==192){o+=String.fromCharCode((u&31)<<6|s);continue}var f=t[e++]&63;if((u&240)==224?u=(u&15)<<12|s<<6|f:u=(u&7)<<18|s<<12|f<<6|t[e++]&63,u<65536)o+=String.fromCharCode(u);else{var c=u-65536;o+=String.fromCharCode(55296|c>>10,56320|c&1023)}}return o}function Se(t,e){return t?Kt(O,t,e):""}function tt(t,e,r,n){if(!(n>0))return 0;for(var a=r,o=r+n-1,u=0;u<t.length;++u){var s=t.charCodeAt(u);if(s>=55296&&s<=57343){var f=t.charCodeAt(++u);s=65536+((s&1023)<<10)|f&1023}if(s<=127){if(r>=o)break;e[r++]=s}else if(s<=2047){if(r+1>=o)break;e[r++]=192|s>>6,e[r++]=128|s&63}else if(s<=65535){if(r+2>=o)break;e[r++]=224|s>>12,e[r++]=128|s>>6&63,e[r++]=128|s&63}else{if(r+3>=o)break;e[r++]=240|s>>18,e[r++]=128|s>>12&63,e[r++]=128|s>>6&63,e[r++]=128|s&63}}return e[r]=0,r-a}function Xt(t,e,r){return tt(t,O,e,r)}function rt(t){for(var e=0,r=0;r<t.length;++r){var n=t.charCodeAt(r);n>=55296&&n<=57343&&(n=65536+((n&1023)<<10)|t.charCodeAt(++r)&1023),n<=127?++e:n<=2047?e+=2:n<=65535?e+=3:e+=4}return e}var nt=typeof TextDecoder<"u"?new TextDecoder("utf-16le"):void 0;function Zt(t,e){for(var r=t,n=r>>1,a=n+e/2;!(n>=a)&&ye[n];)++n;if(r=n<<1,r-t>32&&nt)return nt.decode(O.subarray(t,r));for(var o="",u=0;!(u>=e/2);++u){var s=Z[t+u*2>>1];if(s==0)break;o+=String.fromCharCode(s)}return o}function Jt(t,e,r){if(r===void 0&&(r=2147483647),r<2)return 0;r-=2;for(var n=e,a=r<t.length*2?r/2:t.length,o=0;o<a;++o){var u=t.charCodeAt(o);Z[e>>1]=u,e+=2}return Z[e>>1]=0,e-n}function Qt(t){return t.length*2}function De(t,e){for(var r=0,n="";!(r>=e/4);){var a=_[t+r*4>>2];if(a==0)break;if(++r,a>=65536){var o=a-65536;n+=String.fromCharCode(55296|o>>10,56320|o&1023)}else n+=String.fromCharCode(a)}return n}function er(t,e,r){if(r===void 0&&(r=2147483647),r<4)return 0;for(var n=e,a=n+r-4,o=0;o<t.length;++o){var u=t.charCodeAt(o);if(u>=55296&&u<=57343){var s=t.charCodeAt(++o);u=65536+((u&1023)<<10)|s&1023}if(_[e>>2]=u,e+=4,e+4>a)break}return _[e>>2]=0,e-n}function tr(t){for(var e=0,r=0;r<t.length;++r){var n=t.charCodeAt(r);n>=55296&&n<=57343&&++r,e+=4}return e}function it(t){var e=rt(t)+1,r=he(e);return r&&tt(t,H,r,e),r}function rr(t,e,r){for(var n=0;n<t.length;++n)H[e++>>0]=t.charCodeAt(n);r||(H[e>>0]=0)}var ke,H,O,Z,ye,_,m,at,ot;function st(t){ke=t,i.HEAP8=H=new Int8Array(t),i.HEAP16=Z=new Int16Array(t),i.HEAP32=_=new Int32Array(t),i.HEAPU8=O=new Uint8Array(t),i.HEAPU16=ye=new Uint16Array(t),i.HEAPU32=m=new Uint32Array(t),i.HEAPF32=at=new Float32Array(t),i.HEAPF64=ot=new Float64Array(t)}var Ti=i.INITIAL_MEMORY||16777216,ut,ft=[],ct=[],lt=[],nr=!1;function ir(){if(i.preRun)for(typeof i.preRun=="function"&&(i.preRun=[i.preRun]);i.preRun.length;)sr(i.preRun.shift());xe(ft)}function ar(){nr=!0,xe(ct)}function or(){if(i.postRun)for(typeof i.postRun=="function"&&(i.postRun=[i.postRun]);i.postRun.length;)fr(i.postRun.shift());xe(lt)}function sr(t){ft.unshift(t)}function ur(t){ct.unshift(t)}function fr(t){lt.unshift(t)}var q=0,Oe=null,oe=null;function cr(t){q++,i.monitorRunDependencies&&i.monitorRunDependencies(q)}function lr(t){if(q--,i.monitorRunDependencies&&i.monitorRunDependencies(q),q==0&&(Oe!==null&&(clearInterval(Oe),Oe=null),oe)){var e=oe;oe=null,e()}}function se(t){i.onAbort&&i.onAbort(t),t="Aborted("+t+")",ie(t),Qe=!0,Yt=1,t+=". Build with -sASSERTIONS for more info.";var e=new WebAssembly.RuntimeError(t);throw v(e),e}var dr="data:application/octet-stream;base64,";function dt(t){return t.startsWith(dr)}function pt(t){return t.startsWith("file://")}var D;D="unrar.wasm",dt(D)||(D=Vt(D));function ht(t){try{if(t==D&&ae)return new Uint8Array(ae);if($e)return $e(t);throw"both async and sync fetching of the wasm failed"}catch(e){se(e)}}function pr(){if(!ae&&(ne||$)){if(typeof fetch=="function"&&!pt(D))return fetch(D,{credentials:"same-origin"}).then(function(t){if(!t.ok)throw"failed to load wasm binary file at '"+D+"'";return t.arrayBuffer()}).catch(function(){return ht(D)});if(Pe)return new Promise(function(t,e){Pe(D,function(r){t(new Uint8Array(r))},e)})}return Promise.resolve().then(function(){return ht(D)})}function hr(){var t={a:Xn};function e(u,s){var f=u.exports;i.asm=f,ge=i.asm.ka,st(ge.buffer),ut=i.asm.oa,ur(i.asm.la),lr("wasm-instantiate")}cr("wasm-instantiate");function r(u){e(u.instance)}function n(u){return pr().then(function(s){return WebAssembly.instantiate(s,t)}).then(function(s){return s}).then(u,function(s){ie("failed to asynchronously prepare wasm: "+s),se(s)})}function a(){return!ae&&typeof WebAssembly.instantiateStreaming=="function"&&!dt(D)&&!pt(D)&&typeof fetch=="function"?fetch(D,{credentials:"same-origin"}).then(function(u){var s=WebAssembly.instantiateStreaming(u,t);return s.then(r,function(f){return ie("wasm streaming compile failed: "+f),ie("falling back to ArrayBuffer instantiation"),n(r)})}):n(r)}if(i.instantiateWasm)try{var o=i.instantiateWasm(t,e);return o}catch(u){return ie("Module.instantiateWasm callback failed with error: "+u),!1}return a().catch(v),{}}function xe(t){for(;t.length>0;){var e=t.shift();if(typeof e=="function"){e(i);continue}var r=e.func;typeof r=="number"?e.arg===void 0?T(r)():T(r)(e.arg):r(e.arg===void 0?null:e.arg)}}var me=[];function T(t){var e=me[t];return e||(t>=me.length&&(me.length=t+1),me[t]=e=ut.get(t)),e}function vr(t){return he(t+24)+24}var vt=[];function _r(t){t.add_ref()}var _t=0;function gr(t){var e=new J(t);return e.get_caught()||(e.set_caught(!0),_t--),e.set_rethrown(!1),vt.push(e),_r(e),e.get_exception_ptr()}var K=0;function J(t){this.excPtr=t,this.ptr=t-24,this.set_type=function(e){m[this.ptr+4>>2]=e},this.get_type=function(){return m[this.ptr+4>>2]},this.set_destructor=function(e){m[this.ptr+8>>2]=e},this.get_destructor=function(){return m[this.ptr+8>>2]},this.set_refcount=function(e){_[this.ptr>>2]=e},this.set_caught=function(e){e=e?1:0,H[this.ptr+12>>0]=e},this.get_caught=function(){return H[this.ptr+12>>0]!=0},this.set_rethrown=function(e){e=e?1:0,H[this.ptr+13>>0]=e},this.get_rethrown=function(){return H[this.ptr+13>>0]!=0},this.init=function(e,r){this.set_adjusted_ptr(0),this.set_type(e),this.set_destructor(r),this.set_refcount(0),this.set_caught(!1),this.set_rethrown(!1)},this.add_ref=function(){var e=_[this.ptr>>2];_[this.ptr>>2]=e+1},this.release_ref=function(){var e=_[this.ptr>>2];return _[this.ptr>>2]=e-1,e===1},this.set_adjusted_ptr=function(e){m[this.ptr+16>>2]=e},this.get_adjusted_ptr=function(){return m[this.ptr+16>>2]},this.get_exception_ptr=function(){var e=Dt(this.get_type());if(e)return m[this.excPtr>>2];var r=this.get_adjusted_ptr();return r!==0?r:this.excPtr}}function gt(t){return N(new J(t).ptr)}function yr(t){if(t.release_ref()&&!t.get_rethrown()){var e=t.get_destructor();e&&T(e)(t.excPtr),gt(t.excPtr)}}function mr(){w(0);var t=vt.pop();yr(t),K=0}function wr(t){throw K||(K=t),t}function Rr(){var t=K;if(!t)return S(0),0;var e=new J(t);e.set_adjusted_ptr(t);var r=e.get_type();if(!r)return S(0),t;for(var n=Array.prototype.slice.call(arguments),a=0;a<n.length;a++){var o=n[a];if(o===0||o===r)break;var u=e.ptr+16;if(Te(o,r,u))return S(o),t}return S(r),t}function br(){var t=K;if(!t)return S(0),0;var e=new J(t);e.set_adjusted_ptr(t);var r=e.get_type();if(!r)return S(0),t;for(var n=Array.prototype.slice.call(arguments),a=0;a<n.length;a++){var o=n[a];if(o===0||o===r)break;var u=e.ptr+16;if(Te(o,r,u))return S(o),t}return S(r),t}function Ar(){var t=K;if(!t)return S(0),0;var e=new J(t);e.set_adjusted_ptr(t);var r=e.get_type();if(!r)return S(0),t;for(var n=Array.prototype.slice.call(arguments),a=0;a<n.length;a++){var o=n[a];if(o===0||o===r)break;var u=e.ptr+16;if(Te(o,r,u))return S(o),t}return S(r),t}function Tr(t,e,r){var n=new J(t);throw n.init(e,r),K=t,_t++,t}var yt={varargs:void 0,get:function(){yt.varargs+=4;var t=_[yt.varargs-4>>2];return t},getStr:function(t){var e=Se(t);return e}};function Er(t,e,r,n,a){}function Cr(t,e){}var we={};function mt(t){for(;t.length;){var e=t.pop(),r=t.pop();r(e)}}function ue(t){return this.fromWireType(m[t>>2])}var Q={},ee={},Re={},Fr=48,Pr=57;function je(t){if(t===void 0)return"_unknown";t=t.replace(/[^a-zA-Z0-9_]/g,"$");var e=t.charCodeAt(0);return e>=Fr&&e<=Pr?"_"+t:t}function Ue(t,e){return t=je(t),new Function("body","return function "+t+`() {
     "use strict";    return body.apply(this, arguments);
 };

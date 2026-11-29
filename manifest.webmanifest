@@ -1,12 +1,12 @@
 {
-  "name": "RetroTitles — Pocket Arcade",
+  "name": "RetroTitles GameHub",
   "short_name": "RetroTitles",
-  "description": "A private, offline-ready browser game library.",
+  "description": "Local GameHub-style launcher for retro consoles, arcade, DOS, Flash, Python, RPG Maker, Godot, Unity, and browser titles.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0b0d13",
-  "theme_color": "#0b0d13",
+  "background_color": "#111318",
+  "theme_color": "#111318",
   "icons": [
     {
       "src": "favicon.svg",

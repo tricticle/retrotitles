@@ -1,11 +1,13 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v4';
+const SHELL_CACHE = 'retrotitles-shell-v5';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
   './index.html',
   './launcher.css',
   './icons.js',
+  './upscaler.js',
+  './setup-manager.js',
   './backup-manager.js',
   './compatibility.js',
   './save-manager.js',
@@ -14,7 +16,11 @@ const SHELL_FILES = [
   './pwa.js',
   './jszip.min.js',
   './favicon.svg',
-  './manifest.webmanifest'
+  './manifest.webmanifest',
+  './src/assets/images/gamehub_hero_console_1795946685963.jpg',
+  './src/assets/images/cover_cartridge_classic_1795946687035.jpg',
+  './src/assets/images/cover_arcade_cabinet_1795946686892.jpg',
+  './src/assets/images/cover_handheld_pocket_1795946688256.jpg'
 ];
 
 const streamHeaders = contentType => new Headers({
@@ -117,6 +123,7 @@ async function handleGameFile(request, streamId, path) {
 }
 
 async function handleAppAsset(request, cache) {
+  const cached = await cache.match(request);
   try {
     const response = await fetch(request);
     if (response.ok && response.status !== 206 && response.type === 'basic') {
@@ -124,7 +131,7 @@ async function handleAppAsset(request, cache) {
     }
     return response;
   } catch (error) {
-    return await cache.match(request) || Response.error();
+    return cached || Response.error();
   }
 }
 

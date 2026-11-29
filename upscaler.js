@@ -1,0 +1,739 @@
+(() => {
+  const STORAGE_KEY = 'retrotitles-upscaler-settings';
+
+  const PRESETS = {
+    'arcade-hdr': {
+      pipeline: 'webgl2',
+      shader: 'cas',
+      hdrMode: 'auto-hdr',
+      hdrPeak: 65,
+      sharpness: 68,
+      vibrance: 24,
+      scanlines: 0,
+      contrast: 106,
+      brightness: 102
+    },
+    'pixel-smooth': {
+      pipeline: 'webgl2',
+      shader: 'xbr',
+      hdrMode: 'auto-hdr',
+      hdrPeak: 40,
+      sharpness: 45,
+      vibrance: 18,
+      scanlines: 0,
+      contrast: 104,
+      brightness: 100
+    },
+    'crt-trinitron': {
+      pipeline: 'webgl2',
+      shader: 'crt',
+      hdrMode: 'hdr-vivid',
+      hdrPeak: 78,
+      sharpness: 52,
+      vibrance: 28,
+      scanlines: 58,
+      contrast: 108,
+      brightness: 108
+    },
+    'pixel-raw': {
+      pipeline: 'webgl2',
+      shader: 'nearest',
+      hdrMode: 'off',
+      hdrPeak: 0,
+      sharpness: 0,
+      vibrance: 0,
+      scanlines: 0,
+      contrast: 100,
+      brightness: 100
+    },
+    native: {
+      pipeline: 'native',
+      shader: 'bicubic',
+      hdrMode: 'off',
+      hdrPeak: 0,
+      sharpness: 0,
+      vibrance: 0,
+      scanlines: 0,
+      contrast: 100,
+      brightness: 100
+    }
+  };
+
+  const DEFAULT_CONFIG = {
+    preset: 'arcade-hdr',
+    ...PRESETS['arcade-hdr']
+  };
+
+  function readConfig() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_CONFIG };
+      const parsed = JSON.parse(raw);
+      return { ...DEFAULT_CONFIG, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    } catch (e) {
+      return { ...DEFAULT_CONFIG };
+    }
+  }
+
+  function writeConfig(cfg) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+    } catch (e) {}
+  }
+
+  const VERT_SRC = `#version 300 es
+    in vec2 aPos;
+    in vec2 aUv;
+    out vec2 vUv;
+    void main() {
+      vUv = aUv;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
+
+  const FRAG_SRC = `#version 300 es
+    precision highp float;
+
+    uniform sampler2D uTex;
+    uniform vec2 uSrcSize;
+    uniform vec2 uDstSize;
+    uniform int uShaderMode;   // 0=nearest, 1=bicubic, 2=cas, 3=xbr, 4=crt
+    uniform int uHdrMode;      // 0=off, 1=auto-hdr, 2=vivid, 3=cinema
+    uniform float uSharpness;  // 0..1
+    uniform float uHdrPeak;    // 0..1
+    uniform float uVibrance;   // 0..1
+    uniform float uScanlines;  // 0..1
+    uniform float uContrast;   // 0.5..1.5
+    uniform float uBrightness; // 0.5..1.5
+
+    in vec2 vUv;
+    out vec4 fragColor;
+
+    vec3 fetchSafe(vec2 uv) {
+      return texture(uTex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+    }
+
+    float luma(vec3 c) {
+      return dot(c, vec3(0.2126, 0.7152, 0.0722));
+    }
+
+    // Catmull-Rom Bicubic weight
+    float cubicWeight(float x) {
+      x = abs(x);
+      if (x <= 1.0) return 1.5 * x * x * x - 2.5 * x * x + 1.0;
+      if (x < 2.0) return -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0;
+      return 0.0;
+    }
+
+    vec3 sampleBicubic(vec2 uv, vec2 texSize) {
+      vec2 invSize = 1.0 / max(texSize, vec2(1.0));
+      vec2 coord = uv * texSize - 0.5;
+      vec2 base = floor(coord);
+      vec2 f = coord - base;
+      vec3 sum = vec3(0.0);
+      float weightSum = 0.0;
+      for (int y = -1; y <= 2; y++) {
+        float wy = cubicWeight(float(y) - f.y);
+        for (int x = -1; x <= 2; x++) {
+          float wx = cubicWeight(float(x) - f.x);
+          float w = wx * wy;
+          vec2 sampleUv = (base + vec2(float(x), float(y)) + 0.5) * invSize;
+          sum += fetchSafe(sampleUv) * w;
+          weightSum += w;
+        }
+      }
+      return clamp(sum / max(weightSum, 0.0001), 0.0, 1.0);
+    }
+
+    // Contrast Adaptive Sharpening
+    vec3 applyCAS(vec2 uv, vec2 texSize, vec3 baseColor, float amount) {
+      vec2 px = 1.0 / max(texSize, vec2(1.0));
+      vec3 n = fetchSafe(uv + vec2(0.0, -px.y));
+      vec3 s = fetchSafe(uv + vec2(0.0, px.y));
+      vec3 w = fetchSafe(uv + vec2(-px.x, 0.0));
+      vec3 e = fetchSafe(uv + vec2(px.x, 0.0));
+      vec3 mn = min(baseColor, min(min(n, s), min(w, e)));
+      vec3 mx = max(baseColor, max(max(n, s), max(w, e)));
+      vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
+      amp = sqrt(amp);
+      vec3 peak = -1.0 / mix(8.0, 5.0, amount);
+      vec3 weight = amp * peak;
+      vec3 rcp = 1.0 / (1.0 + 4.0 * weight);
+      vec3 result = (baseColor + (n + s + w + e) * weight) * rcp;
+      return clamp(mix(baseColor, result, amount), 0.0, 1.0);
+    }
+
+    // Edge-Aware xBR-inspired pixel upscale
+    vec3 sampleEdgeXBR(vec2 uv, vec2 texSize) {
+      vec2 px = 1.0 / max(texSize, vec2(1.0));
+      vec2 coord = uv * texSize;
+      vec2 f = fract(coord) - 0.5;
+      vec2 center = (floor(coord) + 0.5) * px;
+
+      vec3 c  = fetchSafe(center);
+      vec3 t  = fetchSafe(center + vec2(0.0, -px.y));
+      vec3 b  = fetchSafe(center + vec2(0.0, px.y));
+      vec3 l  = fetchSafe(center + vec2(-px.x, 0.0));
+      vec3 r  = fetchSafe(center + vec2(px.x, 0.0));
+      vec3 tl = fetchSafe(center + vec2(-px.x, -px.y));
+      vec3 tr = fetchSafe(center + vec2(px.x, -px.y));
+      vec3 bl = fetchSafe(center + vec2(-px.x, px.y));
+      vec3 br = fetchSafe(center + vec2(px.x, px.y));
+
+      float dDiag1 = length(tl - br);
+      float dDiag2 = length(tr - bl);
+      float dEdgeTB = length(t - b);
+      float dEdgeLR = length(l - r);
+
+      vec3 smoothSample = sampleBicubic(uv, texSize);
+      vec3 cornerBlend = c;
+      if (dDiag1 + 0.08 < dDiag2 && length(t - l) < 0.25 && f.x < 0.0 && f.y < 0.0) {
+        cornerBlend = mix(c, mix(t, l, 0.5), 0.65);
+      } else if (dDiag2 + 0.08 < dDiag1 && length(t - r) < 0.25 && f.x > 0.0 && f.y < 0.0) {
+        cornerBlend = mix(c, mix(t, r, 0.5), 0.65);
+      } else if (dDiag2 + 0.08 < dDiag1 && length(b - l) < 0.25 && f.x < 0.0 && f.y > 0.0) {
+        cornerBlend = mix(c, mix(b, l, 0.5), 0.65);
+      } else if (dDiag1 + 0.08 < dDiag2 && length(b - r) < 0.25 && f.x > 0.0 && f.y > 0.0) {
+        cornerBlend = mix(c, mix(b, r, 0.5), 0.65);
+      } else if (min(dEdgeTB, dEdgeLR) > 0.16) {
+        cornerBlend = mix(c, smoothSample, 0.45);
+      }
+      return clamp(mix(smoothSample, cornerBlend, 0.72), 0.0, 1.0);
+    }
+
+    // ACES Filmic Curve + Auto-HDR Highlight Expansion
+    vec3 acesFilmic(vec3 x) {
+      const float a = 2.51;
+      const float b = 0.03;
+      const float c = 2.43;
+      const float d = 0.59;
+      const float e = 0.14;
+      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    }
+
+    vec3 applyHDR(vec3 col, vec2 uv, vec2 texSize, int mode, float peak, float vibrance) {
+      if (mode == 0 && vibrance <= 0.001) return col;
+
+      // Vibrance (chroma-aware saturation boost without clipping skin tones/highlights)
+      float lum = luma(col);
+      float maxC = max(col.r, max(col.g, col.b));
+      float minC = min(col.r, min(col.g, col.b));
+      float sat = maxC - minC;
+      float vibWeight = (1.0 - sat) * vibrance * 0.9;
+      col = mix(vec3(lum), col, 1.0 + vibWeight);
+
+      if (mode == 0) return clamp(col, 0.0, 1.0);
+
+      // Soft highlight halation / bloom for emissive HDR speculars
+      vec2 px = 1.5 / max(texSize, vec2(1.0));
+      vec3 blur = (
+        fetchSafe(uv + vec2(px.x, 0.0)) +
+        fetchSafe(uv - vec2(px.x, 0.0)) +
+        fetchSafe(uv + vec2(0.0, px.y)) +
+        fetchSafe(uv - vec2(0.0, px.y))
+      ) * 0.25;
+      float glowMask = smoothstep(0.55, 1.0, luma(blur));
+
+      // Inverse Tone Map: expand highlights quadratically while keeping shadows anchored
+      vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2));
+      float expand = 1.0 + peak * (mode == 2 ? 1.75 : 1.25);
+      float highlightKnee = smoothstep(0.28, 1.0, lum);
+      lin *= mix(0.96, expand, highlightKnee);
+
+      if (mode == 2) {
+        // HDR Vivid: deep toe + vibrant primaries
+        lin = pow(lin, vec3(1.06));
+        lin += blur * blur * glowMask * (0.18 * peak);
+      } else if (mode == 3) {
+        // Cinema P3: slightly warmer D65 highlight roll-off
+        lin *= vec3(1.03, 1.0, 0.96);
+        lin += blur * blur * glowMask * (0.10 * peak);
+      } else {
+        // Auto-HDR balanced
+        lin += blur * blur * glowMask * (0.14 * peak);
+      }
+
+      vec3 mapped = acesFilmic(lin * 1.15);
+      return pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
+    }
+
+    vec3 applyCRT(vec3 col, vec2 uv, vec2 srcSize, vec2 dstSize, float strength) {
+      if (strength <= 0.001) return col;
+      // Subtle scanline modulation scaled by source line luminance
+      float scanPhase = uv.y * srcSize.y * 3.14159265;
+      float beam = 0.5 + 0.5 * cos(scanPhase * 2.0);
+      float lum = luma(col);
+      float scanDepth = mix(0.45, 0.14, lum) * strength;
+      col *= (1.0 - scanDepth * (1.0 - beam));
+
+      // Trinitron vertical aperture grille mask
+      float maskX = mod(floor(uv.x * dstSize.x), 3.0);
+      vec3 grille = vec3(
+        maskX < 0.5 ? 1.08 : 0.90,
+        (maskX >= 0.5 && maskX < 1.5) ? 1.08 : 0.90,
+        maskX >= 1.5 ? 1.08 : 0.90
+      );
+      col *= mix(vec3(1.0), grille, 0.42 * strength);
+      return clamp(col * (1.0 + 0.16 * strength), 0.0, 1.0);
+    }
+
+    void main() {
+      vec2 uv = vUv;
+
+      // Subtle CRT barrel curvature in CRT mode
+      if (uShaderMode == 4 && uScanlines > 0.05) {
+        vec2 cc = uv - 0.5;
+        float dist = dot(cc, cc) * (0.045 * uScanlines);
+        uv = uv + cc * dist;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+          fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          return;
+        }
+      }
+
+      vec3 color;
+      if (uShaderMode == 0) {
+        vec2 nearestUv = (floor(uv * uSrcSize) + 0.5) / max(uSrcSize, vec2(1.0));
+        color = fetchSafe(nearestUv);
+      } else if (uShaderMode == 1) {
+        color = sampleBicubic(uv, uSrcSize);
+      } else if (uShaderMode == 2) {
+        vec3 base = sampleBicubic(uv, uSrcSize);
+        color = applyCAS(uv, uSrcSize, base, max(0.15, uSharpness));
+      } else if (uShaderMode == 3) {
+        color = sampleEdgeXBR(uv, uSrcSize);
+        if (uSharpness > 0.05) {
+          color = applyCAS(uv, uSrcSize, color, uSharpness * 0.45);
+        }
+      } else {
+        color = sampleBicubic(uv, uSrcSize);
+        if (uSharpness > 0.05) {
+          color = applyCAS(uv, uSrcSize, color, uSharpness * 0.35);
+        }
+      }
+
+      color = applyHDR(color, uv, uSrcSize, uHdrMode, uHdrPeak, uVibrance);
+
+      // Contrast & Brightness
+      color = (color - 0.5) * uContrast + 0.5;
+      color *= uBrightness;
+      color = clamp(color, 0.0, 1.0);
+
+      if (uShaderMode == 4 || uScanlines > 0.02) {
+        color = applyCRT(color, uv, uSrcSize, uDstSize, uShaderMode == 4 ? max(0.35, uScanlines) : uScanlines);
+      }
+
+      fragColor = vec4(color, 1.0);
+    }
+  `;
+
+  function compileShader(gl, type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const err = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error('Shader compile failed: ' + err);
+    }
+    return shader;
+  }
+
+  class WebGL2Upscaler {
+    constructor() {
+      this.config = readConfig();
+      this.active = false;
+      this.rafId = 0;
+      this.hostCanvas = null;
+      this.iframe = null;
+      this.playerBox = null;
+      this.gl = null;
+      this.program = null;
+      this.texture = null;
+      this.uniforms = {};
+      this.tainted = false;
+      this.lastSourceCanvas = null;
+      this.frameCount = 0;
+      this.fpsWindowStart = performance.now();
+      this.measuredFps = 0;
+      this.telemetry = {
+        status: 'Idle',
+        fps: 0,
+        sourceWidth: 0,
+        sourceHeight: 0,
+        outputWidth: 0,
+        outputHeight: 0,
+        scale: '1.0x',
+        colorSpace: 'srgb',
+        mode: 'native'
+      };
+      this.listeners = new Set();
+    }
+
+    onTelemetry(cb) {
+      this.listeners.add(cb);
+      cb(this.telemetry);
+      return () => this.listeners.delete(cb);
+    }
+
+    emitTelemetry(patch = {}) {
+      this.telemetry = { ...this.telemetry, ...patch };
+      this.listeners.forEach(cb => {
+        try { cb(this.telemetry); } catch (e) {}
+      });
+    }
+
+    getConfig() {
+      return { ...this.config };
+    }
+
+    getPresets() {
+      return PRESETS;
+    }
+
+    updateConfig(patch) {
+      if (patch.preset && PRESETS[patch.preset]) {
+        this.config = { ...this.config, ...PRESETS[patch.preset], preset: patch.preset };
+      } else {
+        this.config = { ...this.config, ...patch };
+        if (!patch.preset) this.config.preset = 'custom';
+      }
+      writeConfig(this.config);
+      this.applyCssFilterFallback();
+      return this.getConfig();
+    }
+
+    initWebGL(canvas) {
+      if (this.gl && this.hostCanvas === canvas) return true;
+      this.hostCanvas = canvas;
+      const gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        desynchronized: true,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: false
+      });
+      if (!gl) return false;
+
+      // Enable Display-P3 wide color gamut buffer if supported
+      let colorSpace = 'srgb';
+      try {
+        if ('drawingBufferColorSpace' in gl) {
+          gl.drawingBufferColorSpace = 'display-p3';
+          if (gl.drawingBufferColorSpace === 'display-p3') colorSpace = 'display-p3';
+        }
+      } catch (e) {}
+      this.telemetry.colorSpace = colorSpace;
+
+      try {
+        const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+        const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+        const program = gl.createProgram();
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(program));
+        }
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        gl.useProgram(program);
+
+        const quad = new Float32Array([
+          -1, -1, 0, 1,
+           1, -1, 1, 1,
+          -1,  1, 0, 0,
+           1,  1, 1, 0
+        ]);
+        const vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+
+        const aPos = gl.getAttribLocation(program, 'aPos');
+        const aUv = gl.getAttribLocation(program, 'aUv');
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(aUv);
+        gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
+
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+        this.gl = gl;
+        this.program = program;
+        this.texture = tex;
+        this.uniforms = {
+          uTex: gl.getUniformLocation(program, 'uTex'),
+          uSrcSize: gl.getUniformLocation(program, 'uSrcSize'),
+          uDstSize: gl.getUniformLocation(program, 'uDstSize'),
+          uShaderMode: gl.getUniformLocation(program, 'uShaderMode'),
+          uHdrMode: gl.getUniformLocation(program, 'uHdrMode'),
+          uSharpness: gl.getUniformLocation(program, 'uSharpness'),
+          uHdrPeak: gl.getUniformLocation(program, 'uHdrPeak'),
+          uVibrance: gl.getUniformLocation(program, 'uVibrance'),
+          uScanlines: gl.getUniformLocation(program, 'uScanlines'),
+          uContrast: gl.getUniformLocation(program, 'uContrast'),
+          uBrightness: gl.getUniformLocation(program, 'uBrightness')
+        };
+        return true;
+      } catch (err) {
+        window.__retrotitlesLog?.('warn', 'WebGL2 upscaler init failed, falling back to native renderer: ' + err.message, 'upscaler');
+        this.gl = null;
+        return false;
+      }
+    }
+
+    findSourceCanvas() {
+      if (!this.iframe) return null;
+      let doc;
+      try { doc = this.iframe.contentDocument; } catch (e) { return null; }
+      if (!doc) return null;
+      const canvases = Array.from(doc.querySelectorAll('canvas'));
+      if (!canvases.length) return null;
+      // Pick the largest visible non-zero canvas
+      let best = null, bestArea = 0;
+      for (const cv of canvases) {
+        const area = (cv.width || 0) * (cv.height || 0);
+        if (area > bestArea && cv.style.display !== 'none') {
+          best = cv;
+          bestArea = area;
+        }
+      }
+      return best;
+    }
+
+    restoreSourceVisibility() {
+      if (this.lastSourceCanvas) {
+        try {
+          if (this.lastSourceCanvas.style.opacity === '0.001') {
+            this.lastSourceCanvas.style.opacity = '1';
+          }
+          const doc = this.lastSourceCanvas.ownerDocument;
+          if (doc?.documentElement?.dataset.rtTransparent === '1') {
+            delete doc.documentElement.dataset.rtTransparent;
+            doc.documentElement.style.background = '';
+            if (doc.body) doc.body.style.background = '';
+            const gameEl = doc.getElementById('game');
+            if (gameEl) gameEl.style.background = '';
+          }
+        } catch (e) {}
+        this.lastSourceCanvas = null;
+      }
+      if (this.hostCanvas) {
+        this.hostCanvas.hidden = true;
+      }
+    }
+
+    applyCssFilterFallback() {
+      if (!this.iframe) return;
+      const filterEl = window.__retrotitlesLegacyFilter || 'none';
+      if (this.config.pipeline === 'native' || (this.gl && !this.tainted && this.lastSourceCanvas && this.config.pipeline === 'webgl2')) {
+        // When WebGL2 compositor handles rendering directly, keep CSS filter cleanly on base legacy setting only
+        this.iframe.style.filter = filterEl === 'none' ? '' : filterEl;
+        return;
+      }
+      // Enhanced SVG/CSS GPU filter fallback for cross-origin or DOM-only titles
+      const parts = [];
+      if (filterEl && filterEl !== 'none') parts.push(filterEl);
+      const contrast = (this.config.contrast || 100) / 100;
+      const brightness = (this.config.brightness || 100) / 100;
+      const hdrSat = 1 + ((this.config.vibrance || 0) / 100) * 0.45 + (this.config.hdrMode !== 'off' ? 0.14 : 0);
+      const hdrBright = brightness + (this.config.hdrMode === 'hdr-vivid' ? 0.08 : this.config.hdrMode === 'auto-hdr' ? 0.04 : 0);
+      const hdrCont = contrast + (this.config.hdrMode === 'hdr-vivid' ? 0.08 : this.config.hdrMode === 'auto-hdr' ? 0.04 : 0);
+      if (Math.abs(hdrBright - 1) > 0.01) parts.push(`brightness(${hdrBright.toFixed(2)})`);
+      if (Math.abs(hdrCont - 1) > 0.01) parts.push(`contrast(${hdrCont.toFixed(2)})`);
+      if (Math.abs(hdrSat - 1) > 0.01) parts.push(`saturate(${hdrSat.toFixed(2)})`);
+      if (this.config.sharpness > 25) parts.push('url(#rt-svg-sharpen)');
+      this.iframe.style.filter = parts.join(' ');
+    }
+
+    computeTargetRect(srcWidth, srcHeight) {
+      if (!this.playerBox) return { x: 0, y: 0, w: 800, h: 600 };
+      const box = this.playerBox.getBoundingClientRect();
+      const availW = Math.max(1, box.width);
+      const availH = Math.max(1, box.height);
+      const display = window.__retrotitlesDisplaySettings || {};
+      const pixelPerfect = display.integerScaling || display.displayScale === 'integer';
+      const scaleMult = display.displayScale === '150' ? 1.5 : display.displayScale === '200' ? 2 : 1;
+
+      let w, h;
+      if (pixelPerfect) {
+        const factor = Math.max(1, Math.floor(Math.min(availW / srcWidth, availH / srcHeight)));
+        w = srcWidth * factor;
+        h = srcHeight * factor;
+      } else if (display.aspectRatio === 'stretch') {
+        w = availW * scaleMult;
+        h = availH * scaleMult;
+      } else {
+        const ratio = display.aspectRatio === '4:3' ? 4 / 3 : display.aspectRatio === '16:9' ? 16 / 9 : (srcWidth / Math.max(1, srcHeight));
+        const fitW = Math.min(availW, availH * ratio);
+        w = fitW * scaleMult;
+        h = (fitW / ratio) * scaleMult;
+      }
+      return {
+        x: Math.round((availW - w) / 2),
+        y: Math.round((availH - h) / 2),
+        w: Math.max(1, Math.round(w)),
+        h: Math.max(1, Math.round(h))
+      };
+    }
+
+    attach(playerBox, iframe, hostCanvas) {
+      this.detach();
+      this.playerBox = playerBox;
+      this.iframe = iframe;
+      this.hostCanvas = hostCanvas;
+      this.tainted = false;
+      this.active = true;
+      this.fpsWindowStart = performance.now();
+      this.frameCount = 0;
+
+      if (hostCanvas) this.initWebGL(hostCanvas);
+
+      const loop = now => {
+        if (!this.active) return;
+        this.tick(now);
+        this.rafId = requestAnimationFrame(loop);
+      };
+      this.rafId = requestAnimationFrame(loop);
+    }
+
+    detach() {
+      this.active = false;
+      if (this.rafId) cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+      this.restoreSourceVisibility();
+      if (this.iframe) this.iframe.style.filter = window.__retrotitlesLegacyFilter || '';
+      this.emitTelemetry({ status: 'Standby', fps: 0, sourceWidth: 0, sourceHeight: 0, outputWidth: 0, outputHeight: 0, scale: '1.0x', mode: 'native' });
+    }
+
+    tick(now) {
+      this.frameCount++;
+      if (now - this.fpsWindowStart >= 600) {
+        this.measuredFps = Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart));
+        this.frameCount = 0;
+        this.fpsWindowStart = now;
+      }
+
+      if (this.config.pipeline === 'native') {
+        this.restoreSourceVisibility();
+        this.applyCssFilterFallback();
+        const src = this.findSourceCanvas();
+        this.emitTelemetry({
+          status: 'Native Renderer',
+          fps: this.measuredFps,
+          sourceWidth: src?.width || 0,
+          sourceHeight: src?.height || 0,
+          outputWidth: src?.clientWidth || this.iframe?.clientWidth || 0,
+          outputHeight: src?.clientHeight || this.iframe?.clientHeight || 0,
+          scale: '1.0x',
+          mode: 'native'
+        });
+        return;
+      }
+
+      const src = this.findSourceCanvas();
+      if (!src || !this.gl || this.tainted || this.config.pipeline === 'svg-fallback') {
+        this.restoreSourceVisibility();
+        this.applyCssFilterFallback();
+        this.emitTelemetry({
+          status: this.tainted ? 'SVG HDR Fallback (Protected)' : src ? 'SVG HDR Filter' : 'Waiting for frame…',
+          fps: this.measuredFps,
+          sourceWidth: src?.width || 0,
+          sourceHeight: src?.height || 0,
+          outputWidth: this.iframe?.clientWidth || 0,
+          outputHeight: this.iframe?.clientHeight || 0,
+          scale: '1.0x',
+          mode: 'svg-fallback'
+        });
+        return;
+      }
+
+      if (src.width === 0 || src.height === 0) return;
+
+      // Keep UI controls inside the iframe crisp while hiding only the raw source canvas behind our WebGL2 output
+      if (this.lastSourceCanvas !== src) {
+        this.restoreSourceVisibility();
+        this.lastSourceCanvas = src;
+      }
+      try {
+        src.style.opacity = '0.001';
+        const doc = src.ownerDocument;
+        if (doc?.documentElement && doc.documentElement.dataset.rtTransparent !== '1') {
+          doc.documentElement.dataset.rtTransparent = '1';
+          doc.documentElement.style.background = 'transparent';
+          if (doc.body) doc.body.style.background = 'transparent';
+          const gameEl = doc.getElementById('game');
+          if (gameEl) gameEl.style.background = 'transparent';
+        }
+      } catch (e) {}
+
+      const rect = this.computeTargetRect(src.width, src.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const backingW = Math.max(1, Math.round(rect.w * dpr));
+      const backingH = Math.max(1, Math.round(rect.h * dpr));
+
+      this.hostCanvas.hidden = false;
+      this.hostCanvas.style.left = rect.x + 'px';
+      this.hostCanvas.style.top = rect.y + 'px';
+      this.hostCanvas.style.width = rect.w + 'px';
+      this.hostCanvas.style.height = rect.h + 'px';
+
+      if (this.hostCanvas.width !== backingW || this.hostCanvas.height !== backingH) {
+        this.hostCanvas.width = backingW;
+        this.hostCanvas.height = backingH;
+      }
+
+      const gl = this.gl;
+      try {
+        gl.bindTexture(gl.TEXTURE_2D, this.texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      } catch (err) {
+        if (err.name === 'SecurityError') {
+          this.tainted = true;
+          this.restoreSourceVisibility();
+          this.applyCssFilterFallback();
+        }
+        return;
+      }
+
+      gl.viewport(0, 0, backingW, backingH);
+      gl.useProgram(this.program);
+
+      const shaderMap = { nearest: 0, bicubic: 1, cas: 2, xbr: 3, crt: 4 };
+      const hdrMap = { off: 0, 'auto-hdr': 1, 'hdr-vivid': 2, 'cinema-p3': 3 };
+
+      gl.uniform1i(this.uniforms.uTex, 0);
+      gl.uniform2f(this.uniforms.uSrcSize, src.width, src.height);
+      gl.uniform2f(this.uniforms.uDstSize, backingW, backingH);
+      gl.uniform1i(this.uniforms.uShaderMode, shaderMap[this.config.shader] ?? 2);
+      gl.uniform1i(this.uniforms.uHdrMode, hdrMap[this.config.hdrMode] ?? 1);
+      gl.uniform1f(this.uniforms.uSharpness, (this.config.sharpness || 0) / 100);
+      gl.uniform1f(this.uniforms.uHdrPeak, (this.config.hdrPeak || 0) / 100);
+      gl.uniform1f(this.uniforms.uVibrance, (this.config.vibrance || 0) / 100);
+      gl.uniform1f(this.uniforms.uScanlines, (this.config.scanlines || 0) / 100);
+      gl.uniform1f(this.uniforms.uContrast, (this.config.contrast || 100) / 100);
+      gl.uniform1f(this.uniforms.uBrightness, (this.config.brightness || 100) / 100);
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      const scaleFactor = (backingW / Math.max(1, src.width)).toFixed(1) + 'x';
+      this.emitTelemetry({
+        status: 'WebGL2 GPU Active',
+        fps: this.measuredFps,
+        sourceWidth: src.width,
+        sourceHeight: src.height,
+        outputWidth: backingW,
+        outputHeight: backingH,
+        scale: scaleFactor,
+        mode: 'webgl2'
+      });
+    }
+  }
+
+  window.__retrotitlesUpscaler = new WebGL2Upscaler();
+})();

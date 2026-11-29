@@ -19,7 +19,15 @@
   };
   const newId=()=>crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
   const extOf=name=>String(name||'').split('.').pop().toLowerCase();
-  const isArchive=name=>['zip','rar'].includes(extOf(name));
+  const isArchive=name=>['zip','rar','7z'].includes(extOf(name));
+  const HANDHELD_SYSTEMS=new Set(['gb','gba','nds','vb','lynx','ngp','ws','psp','segaGG']);
+  const ARCADE_SYSTEMS=new Set(['arcade','mame','browser','dos','amiga','c64','c128','pet','plus4','vic20','81','fuse','cap32','crocods','psx','psp','segaSaturn','segaCD','3do']);
+  const fallbackCoverFor=record=>{
+   const sys=record?.system||'';
+   if(HANDHELD_SYSTEMS.has(sys))return 'src/assets/images/cover_handheld_pocket_1795946688256.jpg';
+   if(ARCADE_SYSTEMS.has(sys))return 'src/assets/images/cover_arcade_cabinet_1795946686892.jpg';
+   return 'src/assets/images/cover_cartridge_classic_1795946687035.jpg';
+  };
   const systems={
    a52:'atari5200',a26:'atari2600',a78:'atari7800',vb:'vb',vboy:'vb',nes:'nes',fds:'nes',unif:'nes',unf:'nes',
    smc:'snes',sfc:'snes',swc:'snes',fig:'snes',bs:'snes',st:'snes',gb:'gb',gbc:'gb',dmg:'gb',gba:'gba',
@@ -33,7 +41,7 @@
   };
   const librarySystemNames=new Map(Array.from($('core-select').options,option=>[option.value,option.textContent]));
   const systemFor=name=>systems[extOf(name)]||null;
-  const isTitleFile=record=>Boolean(record.system||systemFor(record.name)||isArchive(record.name)||['bin','cue','chd','iso','tap','dsk','html','htm','js','py','swf'].includes(extOf(record.name)));
+  const isTitleFile=record=>Boolean(record.system||systemFor(record.name)||isArchive(record.name)||['bin','cue','chd','iso','tap','dsk','html','htm','js','py','swf','exe','com','bat'].includes(extOf(record.name)));
   const libraryKey=record=>normalizePath(record.path).toLocaleLowerCase();
   function openDb(){
    if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
@@ -422,6 +430,16 @@
     return (state.recent[libraryKey(b)]||b.addedAt)-(state.recent[libraryKey(a)]||a.addedAt)||displayName(a).localeCompare(displayName(b));
    });
    $('library-count').textContent=titles.length+' game'+(titles.length===1?'':'s');
+   const spotlightOrdered=[...titles].sort((a,b)=>(state.recent[libraryKey(b)]||b.addedAt)-(state.recent[libraryKey(a)]||a.addedAt));
+   window.__retrotitlesOnLibraryData?.({
+    titles:spotlightOrdered,
+    state,
+    displayName,
+    systemLabel,
+    fallbackCoverFor,
+    openRecord:(r,sys)=>openRecord(r,sys),
+    openFolderRecord:p=>openFolderRecord(p)
+   });
    const target=$('library-list');target.dataset.view=libraryView;
    libraryCoverUrls.forEach(url=>URL.revokeObjectURL(url));libraryCoverUrls.length=0;target.replaceChildren();
    $('library-empty').hidden=filtered.length>0;
@@ -432,20 +450,22 @@
     const cover=document.createElement('div');cover.className='lp-game-cover';cover.setAttribute('aria-hidden','true');
     if(game.coverBlob instanceof Blob&&game.coverBlob.type.startsWith('image/')){
      cover.classList.add('has-cover');
-     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.src=URL.createObjectURL(game.coverBlob);libraryCoverUrls.push(image.src);cover.append(image);
+     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.referrerPolicy='no-referrer';image.src=URL.createObjectURL(game.coverBlob);libraryCoverUrls.push(image.src);cover.append(image);
     }else{
-     const mark=document.createElement('span');mark.textContent=(record.system==='browser'?'WEB':record.system||extOf(record.name)).toUpperCase().slice(0,5);cover.append(mark);
+     cover.classList.add('has-cover','is-system-art');
+     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';image.src=fallbackCoverFor(record);
+     image.onerror=()=>{image.remove();cover.classList.remove('has-cover')};
+     const badge=document.createElement('span');badge.className='lp-cover-system-code';badge.textContent=(record.system==='browser'?'WEB':record.system||extOf(record.name)).toUpperCase().slice(0,6);
+     cover.append(image,badge);
     }
     const details=document.createElement('div');details.className='lp-game-card-main';
     const title=document.createElement('span');title.className='lp-game-card-title';title.textContent=titleText;title.title=record.path;
     const meta=document.createElement('span');meta.className='lp-game-card-meta';
-    meta.textContent=(record.isLibraryFolder?'Multi-file browser game':systemLabel(record.system||'')+' · '+sizeLabel(record.size));
-    const source=document.createElement('span');source.className='lp-source-badge';source.textContent=record.source.replace(/[-_]/g,' ');
-    details.append(title,meta,source);
-    const tags=document.createElement('div');tags.className='lp-game-card-tags';
-    (Array.isArray(game.tags)?game.tags:[]).forEach(value=>{const chip=document.createElement('span');chip.className='lp-game-card-tag';chip.textContent=value;tags.append(chip)});
-    (Array.isArray(game.collections)?game.collections:[]).forEach(value=>{const chip=document.createElement('span');chip.className='lp-game-card-tag is-collection';chip.textContent=value;tags.append(chip)});
-    if(tags.childElementCount)details.append(tags);
+    const sysName=record.isLibraryFolder?'Multi-file web':systemLabel(record.system||'')||(extOf(record.name).toUpperCase()||'File');
+    const sourceName=record.source.replace(/[-_]/g,' ');
+    const tagSummary=[...(Array.isArray(game.tags)?game.tags:[]),...(Array.isArray(game.collections)?game.collections:[])].slice(0,2);
+    meta.textContent=[sysName,sizeLabel(record.size),sourceName,...tagSummary].filter(Boolean).join(' · ');
+    details.append(title,meta);
     const actions=document.createElement('div');actions.className='lp-game-card-actions';
     const play=makeButton('Play','Play '+titleText,()=>{
      const opening=record.isLibraryFolder?openFolderRecord(record.path):openRecord(record);
@@ -456,7 +476,7 @@
     favorite.setAttribute('aria-pressed',String(isFavorite));favorite.classList.add('lp-game-favorite');
     if(isFavorite)favorite.classList.add('is-favorite');
     actions.append(play,favorite);
-    if(!record.isLibraryFolder)actions.append(makeButton('Controls','Configure controls for '+titleText,()=>window.__retrotitlesOpenControls?.(record)));
+    if(!record.isLibraryFolder)actions.append(makeButton('Controls','Configure controls for '+titleText,()=>window.__retrotitlesOpenControls?.(record),'keyboard'));
     actions.append(makeButton('Details','Edit details for '+titleText,()=>openGameDetails(record,game),'pencil'));
     row.append(cover,details,actions);target.append(row);
    }
@@ -661,6 +681,21 @@
    }
    if(reload)location.reload();
   }
+  window.__retrotitlesUpdateRecordSystem=async(recordId,system)=>{
+   if(!supported||!recordId||!system)return;
+   const db=await openDb();
+   await new Promise((resolve,reject)=>{
+    const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE);
+    const req=store.get(recordId);
+    req.onsuccess=()=>{
+     const rec=req.result;
+     if(rec){rec.system=system;store.put(rec)}
+    };
+    tx.oncomplete=resolve;
+    tx.onerror=()=>reject(tx.error);
+   });
+   window.dispatchEvent(new CustomEvent('library-updated'));
+  };
   window.__retrotitlesIngestFiles=ingestFiles;
   window.__retrotitlesIngestHandles=ingestHandles;
   window.__retrotitlesRefreshFiles=refresh;

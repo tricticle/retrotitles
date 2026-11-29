@@ -1,0 +1,59 @@
+const path = require('path');
+const express = require('express');
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const ROOT = __dirname;
+
+const BLOCKED_PREFIXES = ['/node_modules', '/.git'];
+const BLOCKED_EXACT = new Set([
+  '/server.js',
+  '/package.json',
+  '/package-lock.json',
+  '/bun.lock',
+  '/.env',
+  '/.env.example',
+  '/.gitignore'
+]);
+
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  const reqPath = (req.path || '/').toLowerCase();
+  if (
+    BLOCKED_EXACT.has(reqPath) ||
+    BLOCKED_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix + '/'))
+  ) {
+    res.status(404).type('text/plain').send('Not found');
+    return;
+  }
+
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  next();
+});
+
+app.use(express.static(ROOT, {
+  index: 'index.html',
+  extensions: ['html'],
+  setHeaders(res, filePath) {
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.wasm') {
+      res.setHeader('Content-Type', 'application/wasm');
+    } else if (ext === '.webmanifest') {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    } else if (ext === '.data') {
+      res.setHeader('Content-Type', 'application/octet-stream');
+    } else if (ext === '.json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    }
+    if (filePath.endsWith('sw.js')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  }
+}));
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`RetroTitles GameHub listening on http://0.0.0.0:${PORT}`);
+});
