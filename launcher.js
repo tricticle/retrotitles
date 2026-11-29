@@ -463,6 +463,17 @@ function loadRuntimeShaders() {
 loadRuntimeShaders();
 
 function shaderForSystem(system) { return shaderOverrides[system] || emulatorShader; }
+function applyTouchOnlyToEjsControls(controls, touchOnlyMode) {
+  if (!touchOnlyMode || !controls) return controls;
+  Object.values(controls).forEach(playerControls => {
+    Object.values(playerControls).forEach(binding => {
+      binding.value = '';
+      binding.value2 = '';
+    });
+  });
+  return controls;
+}
+
 function emulatorOptions(system) {
   const options = {
     shader: shaderForSystem(system),
@@ -470,7 +481,7 @@ function emulatorOptions(system) {
     fps: displaySettings.performanceOverlay ? 'show' : 'hide'
   };
   if (displaySettings.renderer === 'webgl2') options.webgl2Enabled = 'enabled';
-  if (hasTouchInput()) options['virtual-gamepad'] = touchControlsEnabled && !touchControlsBlockedByGamepad() ? 'enabled' : 'disabled';
+  if (hasTouchInput()) options['virtual-gamepad'] = (touchControlsEnabled || inputPrefs.touchOnlyMode) && !touchControlsBlockedByGamepad() ? 'enabled' : 'disabled';
   return options;
 }
 
@@ -676,12 +687,33 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
   };
 
   const CM = window.__retrotitlesControls;
-  const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18 };
-  const ejsControls = CM ? CM.buildEjsDefaultControls(controlMappings, activeControlScope, system) : null;
+  const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18, touchOnlyMode: false };
+  const ejsControls = CM ? applyTouchOnlyToEjsControls(CM.buildEjsDefaultControls(controlMappings, activeControlScope, system), prefs.touchOnlyMode) : null;
   const ejsVirtualGamepad = CM ? CM.buildEjsVirtualGamepadSettings(system, prefs.movementMode) : null;
-  const ejsBridgeTable = CM ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, system, prefs) : {};
-  const ejsExtraFn = function (initialBridge) {
+  const ejsBridgeTable = CM && !prefs.touchOnlyMode ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, system, prefs) : {};
+  const ejsExtraFn = function (initialBridge, initialTouchOnlyMode) {
     let bridge = initialBridge || {};
+    let touchOnlyMode = Boolean(initialTouchOnlyMode);
+    const originalGetGamepads = navigator.getGamepads?.bind(navigator);
+    const applyGamepadMode = () => {
+      if (!originalGetGamepads) return;
+      try {
+        Object.defineProperty(navigator, 'getGamepads', {
+          configurable: true,
+          value: touchOnlyMode ? () => [] : originalGetGamepads
+        });
+      } catch (error) {}
+    };
+    const blockPhysicalKeyInput = event => {
+      if (!touchOnlyMode || event.__rtSynthetic) return;
+      const target = event.target;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', blockPhysicalKeyInput, true);
+    window.addEventListener('keyup', blockPhysicalKeyInput, true);
+    applyGamepadMode();
     const activeKeys = new Set();
     const stickIds = new Set([16, 17, 18, 19, 20, 21, 22, 23]);
     const fireBridge = (e, down) => {
@@ -715,7 +747,17 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     });
     window.addEventListener('message', ev => {
       if (ev.source !== parent || ev.data?.type !== 'rt-controls-update') return;
+      const nextTouchOnlyMode = ev.data.prefs?.touchOnlyMode;
+      if (nextTouchOnlyMode === true && !touchOnlyMode) {
+        const emu = window.EJS_emulator;
+        activeKeys.forEach(keyCode => (bridge[keyCode] || []).forEach(id => emu?.gameManager?.simulateInput(0, id, 0)));
+        activeKeys.clear();
+      }
       if (ev.data.ejsBridge) bridge = ev.data.ejsBridge;
+      if (typeof nextTouchOnlyMode === 'boolean') {
+        touchOnlyMode = nextTouchOnlyMode;
+        applyGamepadMode();
+      }
       if (ev.data.prefs?.movementMode) {
         document.documentElement.dataset.rtMoveMode = ev.data.prefs.movementMode;
       }
@@ -765,7 +807,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     '.ejs_virtualGamepad_right .b_r,.ejs_virtualGamepad_top .b_r{top:-140px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
     '}';
 
-  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(emulatorOptions(system)) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
+  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(emulatorOptions(system)) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
 }
 
 async function prepareRom(source, system, title, streamed, loadId) {
@@ -950,8 +992,8 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       Object.defineProperty(navigator, 'getGamepads', {
         configurable: true,
         value: function () {
-          var real = Array.from(origGetGamepads() || []);
-          if (!prefs.joystickAsAnalogGamepad) return real;
+          var real = prefs.touchOnlyMode ? [] : Array.from(origGetGamepads() || []);
+          if (!prefs.joystickAsAnalogGamepad && !prefs.touchOnlyMode) return real;
           var anyActive = vBtns.some(Boolean) || vAxes.some(function (v) { return Math.abs(v) > 0.01; });
           var buttons = vBtns.map(function (pressed) { return { pressed: pressed, touched: pressed, value: pressed ? 1 : 0 }; });
           var virtualPad = {
@@ -1054,6 +1096,15 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
 
   // Physical Keyboard -> Mapped Actions Bridge (works even when touch UI is hidden)
   var physDownCodes = new Map();
+  function blockPhysicalKeyInput(e) {
+    if (!prefs.touchOnlyMode || e.__rtSynthetic) return;
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  window.addEventListener('keydown', blockPhysicalKeyInput, true);
+  window.addEventListener('keyup', blockPhysicalKeyInput, true);
   function findActionsForPhysicalKey(code, key) {
     var matched = [];
     Object.keys(map).forEach(function (actionId) {
@@ -1071,7 +1122,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   }
 
   window.addEventListener('keydown', function (e) {
-    if (e.__rtSynthetic || !prefs.bridgePhysicalInput) return;
+    if (e.__rtSynthetic || !prefs.bridgePhysicalInput || prefs.touchOnlyMode) return;
     var active = document.activeElement;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
     var actions = findActionsForPhysicalKey(e.code, e.key);
@@ -1113,8 +1164,14 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
 
   // Physical Gamepad -> Mapped Browser Keys & Analog Bridge
   var prevPadActions = new Set();
+  function releasePhysicalInputs() {
+    physDownCodes.forEach(function (actions) { actions.forEach(function (item) { release(item.action, item.silent); }); });
+    physDownCodes.clear();
+    prevPadActions.forEach(function (action) { release(action); });
+    prevPadActions.clear();
+  }
   function pollPhysicalGamepad() {
-    if (prefs.bridgePhysicalInput && origGetGamepads) {
+    if (prefs.bridgePhysicalInput && !prefs.touchOnlyMode && origGetGamepads) {
       var pads = Array.from(origGetGamepads() || []).filter(Boolean);
       var p = pads[0];
       var nextPadActions = new Set();
@@ -1492,7 +1549,9 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     if (e.data && e.data.type === 'rt-controls-update') {
       if (e.data.fullMap) map = cloneFullMap(e.data.fullMap);
       if (e.data.prefs) {
+        var wasTouchOnly = prefs.touchOnlyMode;
         prefs = Object.assign(prefs, e.data.prefs);
+        if (!wasTouchOnly && prefs.touchOnlyMode) releasePhysicalInputs();
         var r = document.getElementById('grc');
         if (r && r.__grSetMode) r.__grSetMode(prefs.movementMode);
       }
@@ -1706,13 +1765,13 @@ if (!controlMappings.default) {
 let controlsSystem = 'default', controlsRecord = null, controlsPlayer = 0, controlsCategory = 'all';
 let touchControlsEnabled = readStoredValue('retrotitles-touch-controls', 'true') !== 'false';
 let autoTouchOff = readStoredValue('retrotitles-auto-touch-off', 'true') !== 'false';
+let inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, touchOnlyMode: false, deadzone: 0.18 };
 const anyGamepad = () => {
   try { return Array.from(navigator.getGamepads?.() || []).some(gamepad => Boolean(gamepad) && gamepad.connected !== false); } catch (error) { return false; }
 };
-const touchControlsBlockedByGamepad = () => autoTouchOff && anyGamepad();
-const shouldShowTouchControls = () => touchControlsEnabled && hasTouchInput() && !touchControlsBlockedByGamepad();
+const touchControlsBlockedByGamepad = () => !inputPrefs.touchOnlyMode && autoTouchOff && anyGamepad();
+const shouldShowTouchControls = () => (touchControlsEnabled || inputPrefs.touchOnlyMode) && hasTouchInput() && !touchControlsBlockedByGamepad();
 let padLockedTouch = touchControlsBlockedByGamepad();
-let inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 };
 let livePressedKeys = new Set();
 
 function controlScope() { return controlsRecord ? 'game:' + controlsRecord.id : controlsSystem; }
@@ -1727,8 +1786,8 @@ function broadcastLiveControls() {
     type: 'rt-controls-update',
     prefs: inputPrefs,
     fullMap,
-    ejsControls: CM ? CM.buildEjsDefaultControls(controlMappings, activeControlScope, sys) : null,
-    ejsBridge: CM ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, sys, inputPrefs) : null
+    ejsControls: CM ? applyTouchOnlyToEjsControls(CM.buildEjsDefaultControls(controlMappings, activeControlScope, sys), inputPrefs.touchOnlyMode) : null,
+    ejsBridge: CM && !inputPrefs.touchOnlyMode ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, sys, inputPrefs) : {}
   };
   try { win.postMessage(payload, '*'); } catch (e) {}
 }
@@ -1739,9 +1798,26 @@ function syncMovementModeUI() {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
+  if (inputPrefs.touchOnlyMode && !touchControlsEnabled) {
+    touchControlsEnabled = true;
+    writeStoredValue('retrotitles-touch-controls', 'true');
+  }
+  if ($('touch-controls-toggle')) $('touch-controls-toggle').checked = touchControlsEnabled;
   if ($('controls-mirror-stick')) $('controls-mirror-stick').checked = Boolean(inputPrefs.mirrorStickAndDpad);
-  if ($('controls-bridge-input')) $('controls-bridge-input').checked = Boolean(inputPrefs.bridgePhysicalInput);
-  if ($('controls-virtual-gamepad')) $('controls-virtual-gamepad').checked = Boolean(inputPrefs.joystickAsAnalogGamepad);
+  if ($('controls-touch-only')) $('controls-touch-only').checked = Boolean(inputPrefs.touchOnlyMode);
+  if ($('controls-bridge-input')) {
+    $('controls-bridge-input').checked = !inputPrefs.touchOnlyMode && Boolean(inputPrefs.bridgePhysicalInput);
+    $('controls-bridge-input').disabled = Boolean(inputPrefs.touchOnlyMode);
+  }
+  if ($('controls-virtual-gamepad')) {
+    $('controls-virtual-gamepad').checked = inputPrefs.touchOnlyMode || Boolean(inputPrefs.joystickAsAnalogGamepad);
+    $('controls-virtual-gamepad').disabled = Boolean(inputPrefs.touchOnlyMode);
+  }
+  if ($('touch-controls-toggle')) $('touch-controls-toggle').disabled = Boolean(inputPrefs.touchOnlyMode);
+  if ($('ctl')) {
+    $('ctl').disabled = Boolean(inputPrefs.touchOnlyMode);
+    $('ctl').setAttribute('aria-label', inputPrefs.touchOnlyMode ? 'Touch controls stay enabled in touchscreen-only mode' : 'Toggle screen touch controls');
+  }
   const dzPct = Math.round((inputPrefs.deadzone || 0.18) * 100);
   if ($('controls-deadzone')) $('controls-deadzone').value = String(dzPct);
   if ($('controls-deadzone-val')) $('controls-deadzone-val').textContent = dzPct + '%';
@@ -1749,11 +1825,13 @@ function syncMovementModeUI() {
   if ($('game-movement-mode')) $('game-movement-mode').value = inputPrefs.movementMode;
   const summary = $('touch-mode-summary');
   if (summary) {
-    summary.textContent = inputPrefs.movementMode === 'joystick'
-      ? 'Joystick Only active: smooth 360° analog thumbstick handles movement (no directional cross buttons).'
-      : inputPrefs.movementMode === 'dpad'
-        ? 'D-Pad Only active: crisp directional buttons handle movement.'
-        : 'Both Analog Joystick and D-Pad are active by default. Drag elements in Arrange Mode during play; layouts save per game.';
+    summary.textContent = inputPrefs.touchOnlyMode
+      ? 'Touchscreen-only mode is active. On-screen controls stay enabled; keyboard and controller mappings are turned off.'
+      : inputPrefs.movementMode === 'joystick'
+        ? 'Joystick Only active: smooth 360° analog thumbstick handles movement (no directional cross buttons).'
+        : inputPrefs.movementMode === 'dpad'
+          ? 'D-Pad Only active: crisp directional buttons handle movement.'
+          : 'Both Analog Joystick and D-Pad are active by default. Drag elements in Arrange Mode during play; layouts save per game.';
   }
 }
 
@@ -1849,8 +1927,8 @@ function stopGamepadVisualizer() {
 }
 
 function setTouchControlsPreference(enabled, applyToCurrent = true) {
-  touchControlsEnabled = Boolean(enabled);
-  const effective = touchControlsEnabled && !touchControlsBlockedByGamepad();
+  touchControlsEnabled = inputPrefs.touchOnlyMode || Boolean(enabled);
+  const effective = (touchControlsEnabled || inputPrefs.touchOnlyMode) && !touchControlsBlockedByGamepad();
   $('touch-controls-toggle').checked = touchControlsEnabled;
   $('game-touch-controls').checked = touchControlsEnabled;
   writeStoredValue('retrotitles-touch-controls', String(touchControlsEnabled));
@@ -1896,6 +1974,15 @@ $('controls-auto-touch-off').addEventListener('change', () => {
   autoTouchOff = $('controls-auto-touch-off').checked;
   writeStoredValue('retrotitles-auto-touch-off', String(autoTouchOff));
   applyAutoTouchLock();
+});
+$('controls-touch-only')?.addEventListener('change', () => {
+  if (!CM) return;
+  inputPrefs = CM.savePrefs({ touchOnlyMode: $('controls-touch-only').checked });
+  syncMovementModeUI();
+  if (inputPrefs.touchOnlyMode) setTouchControlsPreference(true);
+  applyAutoTouchLock();
+  broadcastLiveControls();
+  syncGameSettings();
 });
 
 function renderControllerStatus() {
@@ -2709,10 +2796,10 @@ function syncPlayTouchButton(active) {
   button.textContent = locked ? 'Touch controls locked by gamepad' : active ? 'Hide touch controls' : 'Show touch controls';
 }
 function setTouchControlsActive(active) {
-  touchControlsOn = Boolean(active) && !touchControlsBlockedByGamepad();
+  touchControlsOn = (inputPrefs.touchOnlyMode || Boolean(active)) && !touchControlsBlockedByGamepad();
   $('ctl').setAttribute('aria-pressed', String(touchControlsOn));
   $('ctl').classList.toggle('lp-touch-active', touchControlsOn);
-  $('ctl-label').textContent = touchControlsOn ? 'Hide screen controls' : 'Show screen controls';
+  $('ctl-label').textContent = inputPrefs.touchOnlyMode ? 'Touch controls stay on' : touchControlsOn ? 'Hide screen controls' : 'Show screen controls';
   syncPlayTouchButton(touchControlsOn);
 }
 function resetTouchControls() { setTouchControlsActive(false); }
@@ -2837,13 +2924,13 @@ function syncGameSettings() {
     $('game-mute').checked = media.every(element => element.muted);
     $('game-volume').value = String(Math.round(media[0].volume * 100));
   } else { $('game-mute').checked = false; $('game-volume').value = '50'; }
-  $('game-touch-controls').disabled = !active || (!ready && !customControlsAvailable);
+  $('game-touch-controls').disabled = inputPrefs.touchOnlyMode || !active || (!ready && !customControlsAvailable);
   const virtualGamepad = ready ? emulator.getSettingValue?.('virtual-gamepad') : null;
   const touchLocked = touchControlsBlockedByGamepad();
-  const touchActive = touchLocked ? false : ready
+  const touchActive = touchLocked ? false : inputPrefs.touchOnlyMode ? true : ready
     ? (virtualGamepad === null ? touchControlsEnabled : virtualGamepad !== 'disabled')
     : touchControlsOn;
-  $('game-touch-controls').checked = touchLocked ? touchControlsEnabled : touchActive;
+  $('game-touch-controls').checked = inputPrefs.touchOnlyMode || (touchLocked ? touchControlsEnabled : touchActive);
   $('play-touch-toggle').hidden = !active;
   syncPlayTouchButton(touchActive);
   $('game-save-now').disabled = $('save-now').disabled;
