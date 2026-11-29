@@ -856,6 +856,56 @@ svg {
   font-size: 13px;
 }
 
+.hub-library-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(232, 169, 72, 0.28);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.hub-library-loading[hidden] {
+  display: none !important;
+}
+
+.hub-inline-spinner {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  border: 2px solid var(--accent-amber);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: hub-spin 0.8s linear infinite;
+}
+
+.lp-button.is-loading,
+.lp-primary.is-loading {
+  position: relative;
+  opacity: 0.88;
+}
+
+.lp-button.is-loading svg,
+.lp-primary.is-loading svg {
+  display: none;
+}
+
+.lp-button.is-loading::before,
+.lp-primary.is-loading::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: hub-spin 0.75s linear infinite;
+}
+
 /* GAME CARDS — ZERO PILLS ON METADATA */
 .lp-game-grid {
   display: grid;
@@ -1037,8 +1087,13 @@ svg {
   min-height: 55dvh;
 }
 
-.hub-play-empty-card {
-  max-width: 440px;
+.lp-play-empty[hidden] {
+  display: none !important;
+}
+
+.hub-play-empty-card,
+.hub-play-loading-card {
+  width: min(460px, 100%);
   padding: 34px 28px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
@@ -1046,7 +1101,13 @@ svg {
   text-align: center;
 }
 
-.hub-play-empty-icon {
+.hub-play-loading-card {
+  border-color: rgba(232, 169, 72, 0.38);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38);
+}
+
+.hub-play-empty-icon,
+.hub-play-loading-icon {
   display: inline-grid;
   place-items: center;
   width: 54px;
@@ -1057,12 +1118,18 @@ svg {
   color: var(--accent-amber);
 }
 
-.hub-play-empty-icon svg {
+.hub-play-empty-icon svg,
+.hub-play-loading-icon svg {
   width: 26px;
   height: 26px;
 }
 
-.hub-play-empty-card h2 {
+.hub-play-loading-icon svg {
+  animation: hub-spin 1.4s linear infinite;
+}
+
+.hub-play-empty-card h2,
+.hub-play-loading-card h2 {
   margin: 0;
   font-size: 20px;
 }
@@ -1071,6 +1138,41 @@ svg {
   margin: 8px 0 20px;
   color: var(--text-muted);
   font-size: 13px;
+}
+
+.hub-play-loading-meta {
+  margin: 6px 0 16px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.hub-play-loading-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.hub-play-loading-progress {
+  flex: 1 1 auto;
+  height: 8px;
+  accent-color: var(--accent-amber);
+}
+
+.hub-play-loading-pct {
+  min-width: 38px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-amber);
+}
+
+.hub-play-loading-status {
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .hub-play-empty-actions {

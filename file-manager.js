@@ -1,10 +1,13 @@
 (()=>{
- window.__retrotitlesFileManager=({$,msg,sizeLabel,openFile,openFolder,extractArchive})=>{
+ window.__retrotitlesFileManager=({$,msg,sizeLabel,openFile,openFolder,extractArchive,isLaunchingKey,onLaunchStart,onLaunchEnd,onLaunchFocus})=>{
   const DB_NAME='retrotitles-file-index',DB_VERSION=2,STORE='files',META='metadata';
   const LEGACY_DATABASES=['retrotitles-files','retrotitles-library'];
-  const manager=$('file-manager'),list=$('file-list'),empty=$('file-empty'),status=$('file-manager-status');
+  const SUMMARY_KEY='library-summary-v1';
+  const manager=$('file-manager'),list=$('file-list'),empty=$('file-empty'),status=$('file-manager-status'),libraryLoading=$('library-loading');
   const supported=Boolean(window.indexedDB);
   let dbPromise,ready,writeQueue=Promise.resolve();
+  let cachedRecords=null,cachedState=null,initialSyncComplete=false;
+  let refreshInFlight=null,queuedForceDb=false;
   const selectedFileIds=new Set(),libraryFilters={system:'',source:'',collection:''};
   let libraryView='grid',detailsRecord=null,detailsPreviewUrl=null;
   const libraryCoverUrls=[];
@@ -65,6 +68,16 @@
    transaction.onerror=()=>reject(transaction.error||new Error('Browser file storage operation failed.'));
    transaction.onabort=()=>reject(transaction.error||new Error('Browser file storage operation was interrupted.'));
   });
+  const toSummaryRecord=record=>({
+   id:record.id,path:record.path,name:record.name,size:Number(record.size)||0,
+   type:record.type||'application/octet-stream',lastModified:Number(record.lastModified)||0,
+   source:record.source||'local',parentArchiveId:record.parentArchiveId||null,
+   system:record.system||null,addedAt:Number(record.addedAt)||0,
+   normalizedPath:record.normalizedPath||normalizePath(record.path||record.name).toLowerCase(),
+   hash:record.hash||null,superseded:Boolean(record.superseded),
+   hasBlob:Boolean(record.hasBlob||(record.blob instanceof Blob)),
+   hasHandle:Boolean(record.hasHandle||record.handleRef)
+  });
   async function getAllRecords(){
    const db=await openDb();
    return new Promise((resolve,reject)=>{
@@ -75,6 +88,39 @@
     transaction.oncomplete=()=>resolve(records);
     transaction.onerror=()=>reject(transaction.error||new Error('Could not read stored files.'));
     transaction.onabort=()=>reject(transaction.error||new Error('Reading stored files was interrupted.'));
+   });
+  }
+  async function getSummaryRecords(){
+   const db=await openDb();
+   return new Promise((resolve,reject)=>{
+    const transaction=db.transaction(STORE,'readonly'),store=transaction.objectStore(STORE);
+    const summaries=[];
+    const req=store.openCursor();
+    req.onsuccess=()=>{
+     const cursor=req.result;
+     if(cursor){summaries.push(toSummaryRecord(cursor.value));cursor.continue()}
+    };
+    req.onerror=()=>reject(req.error||new Error('Could not index stored files.'));
+    transaction.oncomplete=()=>resolve(summaries);
+    transaction.onerror=()=>reject(transaction.error||new Error('Could not read stored file summaries.'));
+    transaction.onabort=()=>reject(transaction.error||new Error('Reading stored file summaries was interrupted.'));
+   });
+  }
+  async function getRecordById(id){
+   const db=await openDb();
+   return new Promise((resolve,reject)=>{
+    const req=db.transaction(STORE,'readonly').objectStore(STORE).get(id);
+    req.onsuccess=()=>resolve(req.result||null);
+    req.onerror=()=>reject(req.error||new Error('Could not read file record.'));
+   });
+  }
+  async function getFolderRecords(prefix){
+   const db=await openDb();
+   return new Promise((resolve,reject)=>{
+    const range=IDBKeyRange.bound(prefix,prefix+'\uffff',false,true);
+    const req=db.transaction(STORE,'readonly').objectStore(STORE).index('normalizedPath').getAll(range);
+    req.onsuccess=()=>resolve(req.result||[]);
+    req.onerror=()=>reject(req.error||new Error('Could not read folder records.'));
    });
   }
   async function getPathRecords(path){
@@ -92,6 +138,11 @@
     request.onsuccess=()=>resolve(request.result?.value);
     request.onerror=()=>reject(request.error||new Error('Could not read file index metadata.'));
    });
+  }
+  async function putMetadata(key,value){
+   const db=await openDb(),transaction=db.transaction(META,'readwrite');
+   transaction.objectStore(META).put({key,value});
+   await transactionDone(transaction);
   }
   async function hashBlob(blob,onProgress){
    if(!window.crypto?.subtle||!blob?.slice)return null;
@@ -128,7 +179,7 @@
    if(previous){
     previous.superseded=true;
     const replacedChildren=isArchive(record.name)&&previous.hash!==record.hash
-     ?(await getAllRecords()).filter(item=>item.parentArchiveId===previous.id&&!item.superseded):[];
+     ?(await getSummaryRecords()).filter(item=>item.parentArchiveId===previous.id&&!item.superseded):[];
     const transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
     store.put(previous);
     replacedChildren.forEach(item=>{item.superseded=true;store.put(item)});
@@ -288,15 +339,20 @@
    window.dispatchEvent(new CustomEvent('library-updated'));
   }
   async function getRecordFile(record){
-   let file=record.blob;
-   if(!file&&record.handleRef){
-    let permission=await record.handleRef.queryPermission({mode:'read'});
-    if(permission!=='granted')permission=await record.handleRef.requestPermission({mode:'read'});
-    if(permission!=='granted')throw new Error('Read access was not granted for '+record.name+'.');
-    file=await record.handleRef.getFile();
+   let resolved=record;
+   if(!resolved.blob&&!resolved.handleRef&&resolved.id){
+    const stored=await getRecordById(resolved.id);
+    if(stored)resolved=stored;
    }
-   if(!file)throw new Error('The local data for '+record.name+' is no longer available.');
-   return new File([file],record.name,{type:record.type,lastModified:record.lastModified||record.addedAt});
+   let file=resolved.blob;
+   if(!file&&resolved.handleRef){
+    let permission=await resolved.handleRef.queryPermission({mode:'read'});
+    if(permission!=='granted')permission=await resolved.handleRef.requestPermission({mode:'read'});
+    if(permission!=='granted')throw new Error('Read access was not granted for '+resolved.name+'.');
+    file=await resolved.handleRef.getFile();
+   }
+   if(!file)throw new Error('The local data for '+resolved.name+' is no longer available.');
+   return new File([file],resolved.name,{type:resolved.type,lastModified:resolved.lastModified||resolved.addedAt});
   }
   async function readLibraryState(){
    const stored=await getMetadata('library-state');
@@ -307,9 +363,8 @@
    }:{favorites:[],recent:{},games:{}};
   }
   async function writeLibraryState(state){
-   const db=await openDb(),transaction=db.transaction(META,'readwrite');
-   transaction.objectStore(META).put({key:'library-state',value:state});
-   await transactionDone(transaction);
+   cachedState=state;
+   await putMetadata('library-state',state);
   }
   function metadataTokens(value){
    const seen=new Set();
@@ -332,8 +387,8 @@
   async function saveGameDetails(event){
    event.preventDefault();
    if(!detailsRecord)return;
-   const status=$('game-details-status'),file=$('game-details-cover').files?.[0],key=libraryKey(detailsRecord);
-   if(file&&(file.size>12*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))){status.textContent='Choose a PNG, JPEG, WebP, or GIF cover no larger than 12 MB.';return}
+   const statusEl=$('game-details-status'),file=$('game-details-cover').files?.[0],key=libraryKey(detailsRecord);
+   if(file&&(file.size>12*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))){statusEl.textContent='Choose a PNG, JPEG, WebP, or GIF cover no larger than 12 MB.';return}
    try{
     const state=await readLibraryState(),previous=state.games[key]||{},title=$('game-details-name').value.trim().slice(0,120);
     const game={title,tags:metadataTokens($('game-details-tags').value),collections:metadataTokens($('game-details-collections').value)};
@@ -342,36 +397,72 @@
     else if(previous.coverBlob instanceof Blob)game.coverBlob=previous.coverBlob;
     if(!game.title&&!game.tags.length&&!game.collections.length&&!game.coverBlob)delete state.games[key];
     else state.games[key]=game;
-    await writeLibraryState(state);$('game-details-dialog').close();await refresh();msg('Saved details for '+(title||detailsRecord.name)+'.');
-   }catch(error){status.textContent='Could not save game details: '+error.message;window.__retrotitlesLog?.('error','Could not save game details: '+error.message,'library')}
+    await writeLibraryState(state);$('game-details-dialog').close();await refresh({forceDb:false});msg('Saved details for '+(title||detailsRecord.name)+'.');
+   }catch(error){statusEl.textContent='Could not save game details: '+error.message;window.__retrotitlesLog?.('error','Could not save game details: '+error.message,'library')}
   }
   async function markPlayed(record){
-   const state=await readLibraryState();state.recent[libraryKey(record)]=Date.now();
-   await writeLibraryState(state);window.dispatchEvent(new CustomEvent('library-updated'));
+   const state=cachedState||await readLibraryState();
+   state.recent[libraryKey(record)]=Date.now();
+   cachedState=state;
+   writeLibraryState(state).catch(error=>window.__retrotitlesLog?.('warn','Could not save recent timestamp: '+error.message,'library'));
+   refresh({forceDb:false}).catch(()=>{});
   }
   async function toggleFavorite(record){
    const state=await readLibraryState(),key=libraryKey(record),favorites=new Set(state.favorites);
    if(favorites.has(key))favorites.delete(key);else favorites.add(key);
-   state.favorites=Array.from(favorites);await writeLibraryState(state);await refresh();
+   state.favorites=Array.from(favorites);await writeLibraryState(state);await refresh({forceDb:false});
   }
-  async function openRecord(record,systemOverride=''){
-   await markPlayed(record);
-   return openFile(await getRecordFile(record),record,systemOverride);
+  function setButtonLoading(button,loading){
+   if(!button)return;
+   button.classList.toggle('is-loading',loading);
+   button.setAttribute('aria-busy',String(loading));
+   button.disabled=loading;
   }
-  async function openFolderRecord(path){
-   if(ready)await ready;
+  async function runLaunchAction({key,title,meta,button=null,task}){
+   if(isLaunchingKey?.(key)){onLaunchFocus?.();return}
+   setButtonLoading(button,true);
+   onLaunchStart?.({key,title,meta,button});
+   try{return await task()}
+   finally{setButtonLoading(button,false);onLaunchEnd?.(key)}
+  }
+  async function openRecord(record,systemOverride='',button=null){
+   const key='file:'+libraryKey(record)+':'+(systemOverride||'');
+   const sysName=systemOverride||(record.system?librarySystemNames.get(record.system)||record.system:'Local file');
+   return runLaunchAction({
+    key,
+    title:record.name||'Local title',
+    meta:[sysName,sizeLabel(record.size||0)].filter(Boolean).join(' · '),
+    button,
+    task:async()=>{
+     const file=await getRecordFile(record);
+     await markPlayed(record);
+     return openFile(file,record,systemOverride);
+    }
+   });
+  }
+  async function openFolderRecord(path,button=null){
    const folderPath=normalizePath(path),prefix=folderPath.toLowerCase()+'/',folderName=folderPath.split('/').pop();
-   const records=(await getAllRecords())
-    .filter(record=>!record.superseded&&record.normalizedPath.startsWith(prefix))
-    .sort((a,b)=>a.path.localeCompare(b.path));
-   if(!records.length)throw new Error('No stored files were found in '+folderPath+'.');
-   await markPlayed({path:folderPath});
-   const files=[],paths=[];
-   for(const record of records){
-    files.push(await getRecordFile(record));
-    paths.push(folderName+'/'+record.path.slice(folderPath.length+1));
-   }
-   return openFolder(files,paths);
+   const key='folder:'+folderPath.toLocaleLowerCase();
+   return runLaunchAction({
+    key,
+    title:folderName||'Folder build',
+    meta:'Multi-file folder · Reading local files',
+    button,
+    task:async()=>{
+     const records=(await getFolderRecords(prefix))
+      .filter(record=>!record.superseded&&record.normalizedPath.startsWith(prefix))
+      .sort((a,b)=>a.path.localeCompare(b.path));
+     if(!records.length)throw new Error('No stored files were found in '+folderPath+'.');
+     await markPlayed({path:folderPath});
+     const files=[],paths=[];
+     for(let index=0;index<records.length;index++){
+      const record=records[index];
+      files.push(await getRecordFile(record));
+      paths.push(folderName+'/'+record.path.slice(folderPath.length+1));
+     }
+     return openFolder(files,paths);
+    }
+   });
   }
   function renderLibrary(records,state){
    const search=$('library-search').value.trim().toLocaleLowerCase(),favoriteOnly=$('library-favorites').checked;
@@ -409,7 +500,7 @@
     });
     container.replaceChildren(...buttons);
    };
-   const refreshFilter=(key,value)=>{libraryFilters[key]=value;refresh().catch(error=>msg('Could not refresh the library: '+error.message,false,'error'))};
+   const refreshFilter=(key,value)=>{libraryFilters[key]=value;refresh({forceDb:false}).catch(error=>msg('Could not refresh the library: '+error.message,false,'error'))};
    renderChips($('library-system-filters'),systems,libraryFilters.system,value=>refreshFilter('system',value),systemLabel);
    renderChips($('library-source-filters'),sources,libraryFilters.source,value=>refreshFilter('source',value),value=>value.replace(/[-_]/g,' '));
    renderChips($('library-collection-filters'),collections,libraryFilters.collection,value=>refreshFilter('collection',value));
@@ -429,7 +520,9 @@
     if(sort==='added')return b.addedAt-a.addedAt||displayName(a).localeCompare(displayName(b));
     return (state.recent[libraryKey(b)]||b.addedAt)-(state.recent[libraryKey(a)]||a.addedAt)||displayName(a).localeCompare(displayName(b));
    });
-   $('library-count').textContent=titles.length+' game'+(titles.length===1?'':'s');
+   $('library-count').textContent=!initialSyncComplete&&titles.length===0
+    ?'Loading…'
+    :titles.length+' game'+(titles.length===1?'':'s');
    const spotlightOrdered=[...titles].sort((a,b)=>(state.recent[libraryKey(b)]||b.addedAt)-(state.recent[libraryKey(a)]||a.addedAt));
    window.__retrotitlesOnLibraryData?.({
     titles:spotlightOrdered,
@@ -437,12 +530,13 @@
     displayName,
     systemLabel,
     fallbackCoverFor,
-    openRecord:(r,sys)=>openRecord(r,sys),
-    openFolderRecord:p=>openFolderRecord(p)
+    openRecord:(r,sys,btn)=>openRecord(r,sys,btn),
+    openFolderRecord:(p,btn)=>openFolderRecord(p,btn)
    });
    const target=$('library-list');target.dataset.view=libraryView;
    libraryCoverUrls.forEach(url=>URL.revokeObjectURL(url));libraryCoverUrls.length=0;target.replaceChildren();
-   $('library-empty').hidden=filtered.length>0;
+   if(libraryLoading)libraryLoading.hidden=initialSyncComplete||titles.length>0;
+   $('library-empty').hidden=!initialSyncComplete||filtered.length>0;
    $('library-empty').textContent=titles.length===0?'Your library is ready for its first game. Add a supported file, folder, or archive.':favoriteOnly&&!filtered.length?'No favorites saved yet. Tap Save on a game to keep it close.':'No games match these filters. Try another search or system.';
    for(const record of filtered){
     const key=libraryKey(record),game=detailsFor(record),titleText=displayName(record),isFavorite=state.favorites.includes(key),row=document.createElement('li');row.className='lp-game-card';
@@ -468,7 +562,7 @@
     details.append(title,meta);
     const actions=document.createElement('div');actions.className='lp-game-card-actions';
     const play=makeButton('Play','Play '+titleText,()=>{
-     const opening=record.isLibraryFolder?openFolderRecord(record.path):openRecord(record);
+     const opening=record.isLibraryFolder?openFolderRecord(record.path,play):openRecord(record,'',play);
      opening.catch(error=>msg('Could not open '+titleText+': '+error.message,false,'error'));
     },'play');
     play.classList.add('lp-game-play');
@@ -503,13 +597,17 @@
     tags.append(archive);
    }
    const actions=document.createElement('span');actions.className='lp-library-actions';
-   actions.append(makeButton('Open','Open '+record.name,()=>openRecord(record).catch(error=>msg('Could not open file: '+error.message,false,'error'))));
+   const openBtn=makeButton('Open','Open '+record.name,()=>openRecord(record,'',openBtn).catch(error=>msg('Could not open file: '+error.message,false,'error')));
+   actions.append(openBtn);
    if(['exe','com','bat'].includes(extOf(record.name))){
-    actions.append(makeButton('Try DOS','Try running '+record.name+' as a DOS program',()=>openRecord(record,'dos').catch(error=>msg('Could not run '+record.name+' as DOS: '+error.message,false,'error'))));
+    const dosBtn=makeButton('Try DOS','Try running '+record.name+' as a DOS program',()=>openRecord(record,'dos',dosBtn).catch(error=>msg('Could not run '+record.name+' as DOS: '+error.message,false,'error')));
+    actions.append(dosBtn);
    }
-   if(record.blob){
-    actions.append(makeButton('Download','Download '+record.name,()=>{
-     const url=URL.createObjectURL(record.blob),link=document.createElement('a');link.href=url;link.download=record.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   if(record.hasBlob||record.blob){
+    actions.append(makeButton('Download','Download '+record.name,async()=>{
+     const full=record.blob?record:await getRecordById(record.id);
+     if(!full?.blob){msg('Local blob for '+record.name+' is missing.',false,'error');return}
+     const url=URL.createObjectURL(full.blob),link=document.createElement('a');link.href=url;link.download=record.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }));
    }
    const replaceInput=document.createElement('input');replaceInput.type='file';replaceInput.className='lp-hidden-input';replaceInput.setAttribute('aria-label','Choose replacement for '+record.name);
@@ -534,10 +632,10 @@
     .filter(record=>!search||(record.path+' '+record.name+' '+record.source).toLocaleLowerCase().includes(search))
     .sort((a,b)=>a.path.localeCompare(b.path)||a.addedAt-b.addedAt);
   }
-  async function refresh(){
-   const [records,state]=await Promise.all([getAllRecords(),readLibraryState()]),files=visibleRecords(records);
+  function renderViews(records,state){
+   const files=visibleRecords(records);
    renderLibrary(records,state);
-   list.replaceChildren();empty.hidden=files.length>0;
+   list.replaceChildren();empty.hidden=!initialSyncComplete||files.length>0;
    const systems=[...new Set(records.filter(record=>!record.superseded&&record.system).map(record=>record.system))].sort();
    const types=[...new Set(records.filter(record=>!record.superseded).map(record=>extOf(record.name)))].sort();
    const sources=[...new Set(records.filter(record=>!record.superseded).map(record=>record.source))].sort();
@@ -586,7 +684,7 @@
      const nested=document.createElement('ul');nested.className='lp-path-children';
      nested.append(...renderNode(folder,depth+1,prefix+folder.name+'/'));
      details.append(summary,nested);
-     const play=makeButton('Play','Play folder '+folder.name,()=>openFolderRecord(summary.dataset.folderPath).catch(error=>msg('Could not play folder: '+error.message,false,'error')),'play');
+     const play=makeButton('Play','Play folder '+folder.name,()=>openFolderRecord(summary.dataset.folderPath,play).catch(error=>msg('Could not play folder: '+error.message,false,'error')),'play');
      play.classList.add('lp-folder-play');
      item.append(details,play);children.push(item);
     }
@@ -595,10 +693,37 @@
    };
    list.classList.add('lp-file-tree');
    list.replaceChildren(...renderNode(root));
-   const linkedCount=files.filter(record=>record.handleRef).length,savedCount=files.length-linkedCount;
+   const linkedCount=files.filter(record=>record.hasHandle||record.handleRef).length,savedCount=files.length-linkedCount;
    status.textContent=files.length
     ?files.length+' files indexed here: '+linkedCount+' linked to device files and '+savedCount+' saved as offline copies. Nothing is uploaded.'
-    :'No files indexed. Add a folder to link device files where supported, or import a local offline copy. Nothing is uploaded.';
+    :(!initialSyncComplete?'Loading local files from device storage…':'No files indexed. Add a folder to link device files where supported, or import a local offline copy. Nothing is uploaded.');
+  }
+  async function refresh({forceDb=true}={}){
+   if(!forceDb&&cachedRecords!==null&&cachedState!==null){
+    renderViews(cachedRecords,cachedState);
+    return;
+   }
+   if(refreshInFlight){
+    queuedForceDb=queuedForceDb||forceDb;
+    return refreshInFlight;
+   }
+   refreshInFlight=(async()=>{
+    do{
+     const shouldReadDb=forceDb||queuedForceDb||cachedRecords===null;
+     queuedForceDb=false;
+     forceDb=false;
+     const [records,state]=shouldReadDb
+      ?await Promise.all([getSummaryRecords(),readLibraryState()])
+      :[cachedRecords,cachedState||await readLibraryState()];
+     cachedRecords=records;
+     cachedState=state;
+     initialSyncComplete=true;
+     if(shouldReadDb)putMetadata(SUMMARY_KEY,records).catch(()=>{});
+     renderViews(records,state);
+    }while(queuedForceDb);
+   })();
+   try{return await refreshInFlight}
+   finally{refreshInFlight=null}
   }
   async function deleteSelectedFiles(){
    const ids=Array.from(selectedFileIds);
@@ -777,17 +902,18 @@
    return{filesAdded,filesSkipped};
   }
   window.__retrotitlesFileBackup={createSnapshot:createBackupSnapshot,restoreSnapshot:restoreBackupSnapshot};
-  const refreshOnChange=()=>refresh().catch(error=>msg('Could not refresh stored files: '+error.message,false,'error'));
+  const refreshFromCache=()=>refresh({forceDb:false}).catch(error=>msg('Could not refresh stored files: '+error.message,false,'error'));
+  const refreshFromDb=()=>refresh({forceDb:true}).catch(error=>msg('Could not refresh stored files: '+error.message,false,'error'));
   ['file-search','file-system-filter','file-type-filter','file-source-filter'].forEach(id=>{
-   $(id).addEventListener('input',refreshOnChange);$(id).addEventListener('change',refreshOnChange);
+   $(id).addEventListener('input',refreshFromCache);$(id).addEventListener('change',refreshFromCache);
   });
-  $('library-search').addEventListener('input',refreshOnChange);
-  $('library-favorites').addEventListener('change',refreshOnChange);
-  $('library-sort').addEventListener('change',refreshOnChange);
+  $('library-search').addEventListener('input',refreshFromCache);
+  $('library-favorites').addEventListener('change',refreshFromCache);
+  $('library-sort').addEventListener('change',refreshFromCache);
   $('library-add-files').onclick=()=>$('file-import-button').click();
   $('file-delete-selected').onclick=()=>deleteSelectedFiles().catch(error=>msg('Could not delete selected files: '+error.message,false,'error'));
   document.querySelectorAll('[data-library-view]').forEach(button=>button.addEventListener('click',()=>{
-   libraryView=button.dataset.libraryView;refreshOnChange();
+   libraryView=button.dataset.libraryView;refreshFromCache();
   }));
   $('file-import-button').onclick=()=>$('file-import').click();
   $('file-import-folder-button').onclick=()=>{
@@ -802,7 +928,7 @@
     msg(skipped.length?'Kept existing files where replacement was declined.':'Linked '+files.length+' files from '+handle.name+' in the unified file view. The browser may ask permission again when you open them.');
    }).catch(error=>{if(error.name!=='AbortError')msg('Could not add folder: '+error.message,false,'error')});
   };
-  $('file-refresh').onclick=refreshOnChange;
+  $('file-refresh').onclick=refreshFromDb;
   $('file-rebuild').onclick=()=>rebuildIndex().catch(error=>msg('Could not rebuild the file index: '+error.message,false,'error'));
   $('runtime-cache-clear').onclick=()=>clearRuntimeCache().catch(error=>msg('Could not clear runtime cache: '+error.message,false,'error'));
   $('file-import').onchange=event=>{
@@ -868,7 +994,23 @@
     catch(error){if(error.name!=='AbortError')msg('Could not add title: '+error.message,false,'error')}
    };
   }
-  window.addEventListener('library-updated',refreshOnChange);
-  ready=migrateLegacy().then(refresh).catch(error=>{msg('Could not migrate browser file storage: '+error.message,false,'error')});
+  window.addEventListener('library-updated',refreshFromDb);
+  const bootstrapInitial=async()=>{
+   try{
+    const [cachedSummary,state]=await Promise.all([getMetadata(SUMMARY_KEY),readLibraryState()]);
+    if(Array.isArray(cachedSummary)){
+     cachedRecords=cachedSummary;
+     cachedState=state;
+     renderViews(cachedSummary,state);
+    }
+   }catch(e){}
+   await migrateLegacy();
+   await refresh({forceDb:true});
+  };
+  ready=bootstrapInitial().catch(error=>{
+   initialSyncComplete=true;
+   if(libraryLoading)libraryLoading.hidden=true;
+   msg('Could not load browser file storage: '+error.message,false,'error');
+  });
  };
 })();

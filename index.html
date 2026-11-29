@@ -236,7 +236,7 @@
      <div class="lp-library-heading">
       <div>
        <p class="lp-aside-label">YOUR COLLECTION</p>
-       <h2 id="library-title">Game Library <span id="library-count" class="lp-library-count">0 games</span></h2>
+       <h2 id="library-title">Game Library <span id="library-count" class="lp-library-count">Loading…</span></h2>
       </div>
       <button id="library-add-files" class="lp-button lp-add-button" type="button" aria-label="Add files"><svg data-lucide="plus" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add games</span></button>
      </div>
@@ -264,7 +264,11 @@
       <div id="library-collection-filters" class="lp-chip-group" aria-label="Filter by collection"></div>
      </div>
 
-     <p id="library-empty" class="lp-library-empty">Your library is ready for its first game. Drop a ROM, archive, or web build above.</p>
+     <div id="library-loading" class="hub-library-loading" role="status" aria-live="polite">
+      <span class="hub-inline-spinner" aria-hidden="true"></span>
+      <span>Loading saved files from local storage…</span>
+     </div>
+     <p id="library-empty" class="lp-library-empty" hidden>Your library is ready for its first game. Drop a ROM, archive, or web build above.</p>
      <ul id="library-list" class="lp-game-grid" data-view="grid"></ul>
     </section>
 
@@ -287,6 +291,23 @@
       <div class="hub-play-empty-actions">
        <button id="play-empty-browse" class="lp-primary" type="button"><svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Open Library</span></button>
        <button id="play-empty-file" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Choose File</span></button>
+      </div>
+     </div>
+    </div>
+
+    <div id="play-loading" class="lp-play-empty" hidden aria-live="polite" aria-busy="true">
+     <div class="hub-play-loading-card">
+      <span class="hub-play-loading-icon"><svg data-lucide="disc" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+      <p class="lp-eyebrow">LAUNCHING TITLE</p>
+      <h2 id="play-loading-title">Preparing game…</h2>
+      <p id="play-loading-meta" class="hub-play-loading-meta">Reading local storage</p>
+      <div class="hub-play-loading-bar-wrap">
+       <progress id="play-loading-progress" class="hub-play-loading-progress" max="100"></progress>
+       <span id="play-loading-pct" class="hub-play-loading-pct"></span>
+      </div>
+      <p id="play-loading-status" class="hub-play-loading-status">Checking game file &amp; runtime…</p>
+      <div class="hub-play-empty-actions">
+       <button id="play-loading-cancel" class="lp-button lp-danger-ghost" type="button"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Cancel Load</span></button>
       </div>
      </div>
     </div>
@@ -429,14 +450,14 @@
        <button id="file-delete-selected" class="lp-button" type="button" disabled><svg data-lucide="trash-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Delete selected</span></button>
       </div>
      </div>
-     <p id="file-manager-status" class="lp-library-empty" aria-live="polite">Files stay on this device, never uploaded.</p>
+     <p id="file-manager-status" class="lp-library-empty" aria-live="polite">Loading local files from device storage…</p>
      <div class="lp-file-filters" aria-label="Filter files">
       <input id="file-search" type="search" placeholder="Search files…" aria-label="Search files">
       <select id="file-system-filter" aria-label="Filter by system"><option value="">All systems</option></select>
       <select id="file-type-filter" aria-label="Filter by file type"><option value="">All types</option></select>
       <select id="file-source-filter" aria-label="Filter by source"><option value="">All sources</option></select>
      </div>
-     <p id="file-empty" class="lp-library-empty">No files stored yet. Add files, folders, or archives.</p>
+     <p id="file-empty" class="lp-library-empty" hidden>No files stored yet. Add files, folders, or archives.</p>
      <ul id="file-list" class="lp-library-list"></ul>
      <div class="lp-file-settings" aria-label="File index and offline storage actions">
       <button id="file-rebuild" class="lp-button" type="button">Rebuild file index</button>

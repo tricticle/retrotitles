@@ -79,6 +79,34 @@ if ($('local-runtime')) {
 }
 
 let busyWarningTimer = null;
+let activeLaunchKey = null, playLoadingActive = false;
+function updatePlayLoadingProgress(statusText, progress = null) {
+  if (!playLoadingActive) return;
+  const statusEl = $('play-loading-status'), bar = $('play-loading-progress'), pct = $('play-loading-pct');
+  if (statusEl && statusText) statusEl.textContent = statusText;
+  if (bar) {
+    if (progress && Number.isFinite(progress.total) && progress.total > 0) {
+      const val = Math.min(100, Math.max(0, (progress.done / progress.total) * 100));
+      bar.value = val;
+      if (pct) pct.textContent = Math.round(val) + '%';
+    } else {
+      bar.removeAttribute('value');
+      if (pct) pct.textContent = '';
+    }
+  }
+}
+function setPlayLoading(active, { title = '', meta = '', status = '', progress = null } = {}) {
+  playLoadingActive = Boolean(active);
+  const card = $('play-loading');
+  if (card) card.hidden = !playLoadingActive;
+  if (playLoadingActive) {
+    if (title && $('play-loading-title')) $('play-loading-title').textContent = title;
+    if (meta && $('play-loading-meta')) $('play-loading-meta').textContent = meta;
+    updatePlayLoadingProgress(status || 'Reading local file & initializing runtime…', progress);
+    activateTab('play');
+  }
+  syncPlayEmpty();
+}
 const msg = (text, busy = false, level = 'info', progress = null, cancelable = true) => {
   const output = $('msg'), textOutput = $('msg-text'), bar = $('load-progress');
   if (!output || !textOutput || !bar) return;
@@ -92,6 +120,7 @@ const msg = (text, busy = false, level = 'info', progress = null, cancelable = t
     bar.removeAttribute('value');
   }
   $('load-cancel').hidden = !busy || !cancelable;
+  if (busy && playLoadingActive) updatePlayLoadingProgress(text, progress);
   if (!progress) window.__retrotitlesLog?.(level, text, 'app');
   if (busyWarningTimer) clearTimeout(busyWarningTimer);
   if (busy) {
@@ -99,6 +128,7 @@ const msg = (text, busy = false, level = 'info', progress = null, cancelable = t
       if (output.getAttribute('aria-busy') !== 'true') return;
       const warning = 'Still processing after 90 seconds. Large files can take time; open Console to inspect details.';
       textOutput.textContent = warning;
+      if (playLoadingActive) updatePlayLoadingProgress(warning, null);
       window.__retrotitlesLog?.('warn', warning, 'app');
     }, 90000);
   }
@@ -1589,14 +1619,17 @@ function cleanupGame() {
 }
 
 function syncPlayEmpty() {
-  $('play-empty').hidden = $('stage').style.display !== 'none';
+  const stageVisible = $('stage').style.display !== 'none';
+  if ($('play-empty')) $('play-empty').hidden = stageVisible || playLoadingActive;
 }
 
 function cancelCurrentLoad() {
-  if ($('load-cancel').hidden) return;
+  if ($('load-cancel').hidden && !playLoadingActive && !activeLaunchKey) return;
   loadSequence++;
+  activeLaunchKey = null;
   const reader = activeReader; activeReader = null;
   if (reader) reader.cancel().catch(() => {});
+  setPlayLoading(false);
   msg('Load canceled.');
 }
 
@@ -1640,7 +1673,7 @@ window.__retrotitlesOnLibraryData = ({ titles, state, displayName, systemLabel, 
     bg.src = fallbackCoverFor(top);
   }
   btn.onclick = () => {
-    const run = top.isLibraryFolder ? openFolderRecord(top.path) : openRecord(top);
+    const run = top.isLibraryFolder ? openFolderRecord(top.path, btn) : openRecord(top, '', btn);
     run.catch(err => msg('Could not launch ' + label + ': ' + err.message, false, 'error'));
   };
 };
@@ -2367,6 +2400,19 @@ window.__retrotitlesFileManager({
   $, msg, sizeLabel,
   openFile: (file, record, systemOverride) => load(file, { ingested: true, source: 'library', record, systemOverride }),
   openFolder: (files, paths) => loadFolder(files, paths),
+  isLaunchingKey: key => Boolean(activeLaunchKey && activeLaunchKey === key),
+  onLaunchStart: ({ key, title, meta }) => {
+    activeLaunchKey = key;
+    setPlayLoading(true, { title, meta, status: 'Reading local file from device storage…' });
+    msg('Loading ' + title + '…', true);
+  },
+  onLaunchEnd: key => {
+    if (!key || activeLaunchKey === key) activeLaunchKey = null;
+    if ($('stage').style.display === 'none') setPlayLoading(false);
+  },
+  onLaunchFocus: () => {
+    activateTab('play');
+  },
   extractArchive: async file => {
     const extension = file.name.split('.').pop().toLowerCase();
     if (extension === 'zip') return zipEntries(file);
@@ -2545,7 +2591,7 @@ function showStream(controls = true, page = '') {
   customControlsAvailable = controls;
   $('dl').disabled = $('cp').disabled = true; $('ctl').hidden = !controls;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals');
-  $('stage').style.display = 'block'; syncPlayEmpty(); activateTab('play'); play();
+  $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
 }
 
 async function loadFolder(files, paths = [], requestedLoadId = 0) {
@@ -2555,6 +2601,7 @@ async function loadFolder(files, paths = [], requestedLoadId = 0) {
   if (loadId !== loadSequence) return;
   const folderName = (paths[0] || files[0].webkitRelativePath || files[0].name).split('/')[0] || 'Local folder';
   cleanupGame(); activeGameRecord = null; activeControlScope = 'default'; customControlsAvailable = true; name = folderName; resetTouchControls(); setLoadedTitle(name, files.length + ' files');
+  setPlayLoading(true, { title: folderName, meta: files.length + ' files · Folder build', status: 'Checking ' + files.length + ' folder files…' });
   msg('Checking ' + files.length + ' folder files…', true);
   try {
     const entries = files.map((f, index) => ({ name: paths[index] || f.webkitRelativePath || f.name, get: async () => f }));
@@ -2595,6 +2642,9 @@ async function loadFolder(files, paths = [], requestedLoadId = 0) {
     msg('Streaming folder (' + files.length + ' files).');
     showStream();
   } catch (e) { if (loadId === loadSequence) msg(e.message, false, 'error'); }
+  finally {
+    if (loadId === loadSequence && $('stage').style.display === 'none') setPlayLoading(false);
+  }
 }
 
 function show(open) {
@@ -2602,7 +2652,7 @@ function show(open) {
   $('dl').disabled = $('cp').disabled = !portable;
   $('ctl').hidden = !customControlsAvailable;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-forms allow-modals' + (open ? ' allow-same-origin' : ''));
-  $('stage').style.display = 'block'; syncPlayEmpty(); activateTab('play'); play();
+  $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
 }
 
 let touchControlsOn = false;
@@ -3033,6 +3083,11 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
   setLoadedTitle(name, sizeLabel(file.size));
   portable = true;
   streamUrl = null;
+  setPlayLoading(true, {
+    title: titleName,
+    meta: titleType + ' · ' + sizeLabel(file.size),
+    status: 'Preparing ' + titleType + ' — ' + file.name
+  });
   msg('Preparing ' + titleType + ' — ' + file.name, true);
 
   try {
@@ -3200,6 +3255,8 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
     show(open);
   } catch (e) {
     if (loadId === loadSequence) msg(e.message, false, 'error');
+  } finally {
+    if (loadId === loadSequence && $('stage').style.display === 'none') setPlayLoading(false);
   }
 }
 
@@ -3336,6 +3393,7 @@ $('close-game').onclick = () => {
   msg('Session closed.');
 };
 $('load-cancel').onclick = cancelCurrentLoad;
+$('play-loading-cancel')?.addEventListener('click', cancelCurrentLoad);
 $('ctl').onclick = () => setTouchControlsPreference(!touchControlsOn);
 $('play-touch-toggle').addEventListener('click', () => setTouchControlsPreference(!$('game-touch-controls').checked));
 $('fs').onclick = toggleFullscreen;
