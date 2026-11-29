@@ -56,6 +56,7 @@
     mirrorStickAndDpad: true,
     bridgePhysicalInput: true,
     joystickAsAnalogGamepad: true,
+    touchOnlyMode: false,
     deadzone: 0.18
   };
 
@@ -315,6 +316,7 @@
     prefs.mirrorStickAndDpad = prefs.mirrorStickAndDpad !== false;
     prefs.bridgePhysicalInput = prefs.bridgePhysicalInput !== false;
     prefs.joystickAsAnalogGamepad = prefs.joystickAsAnalogGamepad !== false;
+    prefs.touchOnlyMode = prefs.touchOnlyMode === true;
     return prefs;
   }
 
