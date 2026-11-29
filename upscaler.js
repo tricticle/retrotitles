@@ -46,6 +46,17 @@
       contrast: 100,
       brightness: 100
     },
+    'default-graphics': {
+      pipeline: 'webgl2',
+      shader: 'none',
+      hdrMode: 'off',
+      hdrPeak: 0,
+      sharpness: 0,
+      vibrance: 0,
+      scanlines: 0,
+      contrast: 100,
+      brightness: 100
+    },
     native: {
       pipeline: 'native',
       shader: 'bicubic',
@@ -61,7 +72,8 @@
 
   const DEFAULT_CONFIG = {
     preset: 'arcade-hdr',
-    ...PRESETS['arcade-hdr']
+    ...PRESETS['arcade-hdr'],
+    fpsBoost: false
   };
 
   function readConfig() {
@@ -95,9 +107,11 @@
     precision highp float;
 
     uniform sampler2D uTex;
+    uniform sampler2D uPrev;
+    uniform float uPrevMix;
     uniform vec2 uSrcSize;
     uniform vec2 uDstSize;
-    uniform int uShaderMode;   // 0=nearest, 1=bicubic, 2=cas, 3=xbr, 4=crt
+    uniform int uShaderMode;   // 0=nearest, 1=bicubic, 2=cas, 3=xbr, 4=crt, 5=none
     uniform int uHdrMode;      // 0=off, 1=auto-hdr, 2=vivid, 3=cinema
     uniform float uSharpness;  // 0..1
     uniform float uHdrPeak;    // 0..1
@@ -110,7 +124,10 @@
     out vec4 fragColor;
 
     vec3 fetchSafe(vec2 uv) {
-      return texture(uTex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+      vec2 sampleUv = clamp(uv, vec2(0.0), vec2(1.0));
+      vec3 currentColor = texture(uTex, sampleUv).rgb;
+      if (uPrevMix >= 0.999) return currentColor;
+      return mix(texture(uPrev, sampleUv).rgb, currentColor, clamp(uPrevMix, 0.0, 1.0));
     }
 
     float luma(vec3 c) {
@@ -305,6 +322,8 @@
         if (uSharpness > 0.05) {
           color = applyCAS(uv, uSrcSize, color, uSharpness * 0.45);
         }
+      } else if (uShaderMode == 5) {
+        color = fetchSafe(uv);
       } else {
         color = sampleBicubic(uv, uSrcSize);
         if (uSharpness > 0.05) {
@@ -350,6 +369,13 @@
       this.gl = null;
       this.program = null;
       this.texture = null;
+      this.texPrev = null;
+      this.framesUploaded = 0;
+      this.lastNewAt = 0;
+      this.frameInterval = 1000 / 60;
+      this.lastProbe = null;
+      this.probe = null;
+      this.probeCtx = null;
       this.uniforms = {};
       this.tainted = false;
       this.lastSourceCanvas = null;
@@ -392,12 +418,15 @@
     }
 
     updateConfig(patch) {
+      const previousBoost = Boolean(this.config.fpsBoost);
       if (patch.preset && PRESETS[patch.preset]) {
         this.config = { ...this.config, ...PRESETS[patch.preset], preset: patch.preset };
       } else {
         this.config = { ...this.config, ...patch };
-        if (!patch.preset) this.config.preset = 'custom';
+        const onlyBoost = Object.keys(patch).length > 0 && Object.keys(patch).every(key => key === 'fpsBoost');
+        if (!patch.preset && !onlyBoost) this.config.preset = 'custom';
       }
+      if (previousBoost !== Boolean(this.config.fpsBoost)) this.resetFrameHistory();
       writeConfig(this.config);
       this.applyCssFilterFallback();
       return this.getConfig();
@@ -456,18 +485,29 @@
         gl.enableVertexAttribArray(aUv);
         gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
 
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        const makeTexture = unit => {
+          const texture = gl.createTexture();
+          gl.activeTexture(gl.TEXTURE0 + unit);
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          return texture;
+        };
+        const tex = makeTexture(0);
+        const texPrev = makeTexture(1);
+        gl.activeTexture(gl.TEXTURE0);
 
         this.gl = gl;
         this.program = program;
         this.texture = tex;
+        this.texPrev = texPrev;
+        this.resetFrameHistory();
         this.uniforms = {
           uTex: gl.getUniformLocation(program, 'uTex'),
+          uPrev: gl.getUniformLocation(program, 'uPrev'),
+          uPrevMix: gl.getUniformLocation(program, 'uPrevMix'),
           uSrcSize: gl.getUniformLocation(program, 'uSrcSize'),
           uDstSize: gl.getUniformLocation(program, 'uDstSize'),
           uShaderMode: gl.getUniformLocation(program, 'uShaderMode'),
@@ -484,6 +524,47 @@
         window.__retrotitlesLog?.('warn', 'WebGL2 upscaler init failed, falling back to native renderer: ' + err.message, 'upscaler');
         this.gl = null;
         return false;
+      }
+    }
+
+    resetFrameHistory() {
+      this.framesUploaded = 0;
+      this.lastNewAt = 0;
+      this.frameInterval = 1000 / 60;
+      this.lastProbe = null;
+    }
+
+    detectNewFrame(src, now) {
+      if (!this.probe) {
+        this.probe = document.createElement('canvas');
+        this.probe.width = 32;
+        this.probe.height = 18;
+        this.probeCtx = this.probe.getContext('2d', { willReadFrequently: true });
+      }
+      if (!this.probeCtx) return true;
+      try {
+        this.probeCtx.drawImage(src, 0, 0, 32, 18);
+        const pixels = this.probeCtx.getImageData(0, 0, 32, 18).data;
+        const previousPixels = this.lastProbe;
+        let difference = 0;
+        if (previousPixels) {
+          for (let index = 0; index < pixels.length; index += 4) {
+            difference += Math.abs(pixels[index] - previousPixels[index])
+              + Math.abs(pixels[index + 1] - previousPixels[index + 1])
+              + Math.abs(pixels[index + 2] - previousPixels[index + 2]);
+          }
+        }
+        this.lastProbe = pixels;
+        if (previousPixels && difference <= 24) return false;
+
+        const interval = now - this.lastNewAt;
+        if (this.lastNewAt && interval > 5 && interval < 80) {
+          this.frameInterval = this.frameInterval * 0.8 + interval * 0.2;
+        }
+        this.lastNewAt = now;
+        return true;
+      } catch (error) {
+        return true;
       }
     }
 
@@ -591,6 +672,7 @@
       this.active = true;
       this.fpsWindowStart = performance.now();
       this.frameCount = 0;
+      this.resetFrameHistory();
 
       if (hostCanvas) this.initWebGL(hostCanvas);
 
@@ -606,6 +688,7 @@
       this.active = false;
       if (this.rafId) cancelAnimationFrame(this.rafId);
       this.rafId = 0;
+      this.resetFrameHistory();
       this.restoreSourceVisibility();
       if (this.iframe) this.iframe.style.filter = window.__retrotitlesLegacyFilter || '';
       this.emitTelemetry({ status: 'Standby', fps: 0, sourceWidth: 0, sourceHeight: 0, outputWidth: 0, outputHeight: 0, scale: '1.0x', mode: 'native' });
@@ -659,6 +742,7 @@
       if (this.lastSourceCanvas !== src) {
         this.restoreSourceVisibility();
         this.lastSourceCanvas = src;
+        this.resetFrameHistory();
       }
       try {
         src.style.opacity = '0.001';
@@ -689,9 +773,16 @@
       }
 
       const gl = this.gl;
+      const boost = Boolean(this.config.fpsBoost);
+      const isNewFrame = boost ? this.detectNewFrame(src, now) : true;
       try {
-        gl.bindTexture(gl.TEXTURE_2D, this.texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        if (isNewFrame) {
+          if (boost) [this.texture, this.texPrev] = [this.texPrev, this.texture];
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, this.texture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          this.framesUploaded++;
+        }
       } catch (err) {
         if (err.name === 'SecurityError') {
           this.tainted = true;
@@ -701,13 +792,23 @@
         return;
       }
 
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.texPrev);
+      gl.activeTexture(gl.TEXTURE0);
       gl.viewport(0, 0, backingW, backingH);
       gl.useProgram(this.program);
 
-      const shaderMap = { nearest: 0, bicubic: 1, cas: 2, xbr: 3, crt: 4 };
+      const shaderMap = { nearest: 0, bicubic: 1, cas: 2, xbr: 3, crt: 4, none: 5 };
       const hdrMap = { off: 0, 'auto-hdr': 1, 'hdr-vivid': 2, 'cinema-p3': 3 };
+      const frameMix = boost && this.framesUploaded >= 2
+        ? Math.min(1, Math.max(0, (now - this.lastNewAt) / this.frameInterval))
+        : 1;
 
       gl.uniform1i(this.uniforms.uTex, 0);
+      gl.uniform1i(this.uniforms.uPrev, 1);
+      gl.uniform1f(this.uniforms.uPrevMix, frameMix);
       gl.uniform2f(this.uniforms.uSrcSize, src.width, src.height);
       gl.uniform2f(this.uniforms.uDstSize, backingW, backingH);
       gl.uniform1i(this.uniforms.uShaderMode, shaderMap[this.config.shader] ?? 2);
@@ -723,7 +824,7 @@
 
       const scaleFactor = (backingW / Math.max(1, src.width)).toFixed(1) + 'x';
       this.emitTelemetry({
-        status: 'WebGL2 GPU Active',
+        status: boost ? 'WebGL2 GPU · 120 Hz Frame Smoothing' : 'WebGL2 GPU Active',
         fps: this.measuredFps,
         sourceWidth: src.width,
         sourceHeight: src.height,

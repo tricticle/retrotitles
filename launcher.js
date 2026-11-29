@@ -470,7 +470,7 @@ function emulatorOptions(system) {
     fps: displaySettings.performanceOverlay ? 'show' : 'hide'
   };
   if (displaySettings.renderer === 'webgl2') options.webgl2Enabled = 'enabled';
-  if (hasTouchInput()) options['virtual-gamepad'] = touchControlsEnabled ? 'enabled' : 'disabled';
+  if (hasTouchInput()) options['virtual-gamepad'] = touchControlsEnabled && !touchControlsBlockedByGamepad() ? 'enabled' : 'disabled';
   return options;
 }
 
@@ -1705,6 +1705,13 @@ if (!controlMappings.default) {
 }
 let controlsSystem = 'default', controlsRecord = null, controlsPlayer = 0, controlsCategory = 'all';
 let touchControlsEnabled = readStoredValue('retrotitles-touch-controls', 'true') !== 'false';
+let autoTouchOff = readStoredValue('retrotitles-auto-touch-off', 'true') !== 'false';
+const anyGamepad = () => {
+  try { return Array.from(navigator.getGamepads?.() || []).some(gamepad => Boolean(gamepad) && gamepad.connected !== false); } catch (error) { return false; }
+};
+const touchControlsBlockedByGamepad = () => autoTouchOff && anyGamepad();
+const shouldShowTouchControls = () => touchControlsEnabled && hasTouchInput() && !touchControlsBlockedByGamepad();
+let padLockedTouch = touchControlsBlockedByGamepad();
 let inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 };
 let livePressedKeys = new Set();
 
@@ -1843,23 +1850,53 @@ function stopGamepadVisualizer() {
 
 function setTouchControlsPreference(enabled, applyToCurrent = true) {
   touchControlsEnabled = Boolean(enabled);
+  const effective = touchControlsEnabled && !touchControlsBlockedByGamepad();
   $('touch-controls-toggle').checked = touchControlsEnabled;
   $('game-touch-controls').checked = touchControlsEnabled;
   writeStoredValue('retrotitles-touch-controls', String(touchControlsEnabled));
-  if (!applyToCurrent || $('stage').style.display === 'none') { syncPlayTouchButton(touchControlsEnabled); return; }
+  if (!applyToCurrent || $('stage').style.display === 'none') { syncPlayTouchButton(effective); return; }
   const emulator = activeEmulatorInstance();
   if (emulator) {
     try {
-      emulator.changeSettingOption('virtual-gamepad', touchControlsEnabled ? 'enabled' : 'disabled');
+      emulator.changeSettingOption('virtual-gamepad', effective ? 'enabled' : 'disabled');
       emulator.saveSettings?.();
     } catch (error) { msg('Could not update touch controls: ' + error.message, false, 'error'); }
     syncGameSettings(); return;
   }
   if (customControlsAvailable) {
-    setTouchControlsActive(touchControlsEnabled);
-    $('fr').contentWindow?.postMessage(touchControlsEnabled ? 'gr-show' : 'gr-hide', '*');
+    setTouchControlsActive(effective);
+    $('fr').contentWindow?.postMessage(effective ? 'gr-show' : 'gr-hide', '*');
   } else syncGameSettings();
 }
+
+function applyAutoTouchLock() {
+  const locked = touchControlsBlockedByGamepad();
+  if (locked === padLockedTouch) return;
+  padLockedTouch = locked;
+  if ($('stage').style.display === 'none') return;
+
+  if (locked) {
+    const emulator = activeEmulatorInstance();
+    try {
+      emulator?.changeSettingOption('virtual-gamepad', 'disabled');
+      emulator?.saveSettings?.();
+    } catch (error) {}
+    if (customControlsAvailable) {
+      setTouchControlsActive(false);
+      $('fr').contentWindow?.postMessage('gr-hide', '*');
+    }
+  } else {
+    setTouchControlsPreference(touchControlsEnabled);
+  }
+  syncGameSettings();
+}
+
+$('controls-auto-touch-off').checked = autoTouchOff;
+$('controls-auto-touch-off').addEventListener('change', () => {
+  autoTouchOff = $('controls-auto-touch-off').checked;
+  writeStoredValue('retrotitles-auto-touch-off', String(autoTouchOff));
+  applyAutoTouchLock();
+});
 
 function renderControllerStatus() {
   const status = $('controller-status'), gamepads = $('gamepad-mapping-list');
@@ -2213,8 +2250,8 @@ $('controls-import-json')?.addEventListener('change', async e => {
 
 $('touch-controls-toggle').checked = touchControlsEnabled;
 $('touch-controls-toggle').addEventListener('change', () => setTouchControlsPreference($('touch-controls-toggle').checked));
-window.addEventListener('gamepadconnected', renderControllerStatus);
-window.addEventListener('gamepaddisconnected', renderControllerStatus);
+window.addEventListener('gamepadconnected', () => { renderControllerStatus(); applyAutoTouchLock(); });
+window.addEventListener('gamepaddisconnected', () => { renderControllerStatus(); applyAutoTouchLock(); });
 window.__retrotitlesOpenControls = record => { controlsRecord = record; controlsSystem = record.system || 'default'; renderKeyboardMappings(); activateTab('controls'); };
 syncMovementModeUI();
 renderKeyboardMappings();
@@ -2226,6 +2263,7 @@ function syncUpscalerUI() {
   const cfg = up.getConfig();
   if ($('up-pipeline')) $('up-pipeline').value = cfg.pipeline;
   if ($('up-shader')) $('up-shader').value = cfg.shader;
+  if ($('up-fps-boost')) $('up-fps-boost').checked = Boolean(cfg.fpsBoost);
   if ($('up-hdr-mode')) $('up-hdr-mode').value = cfg.hdrMode;
   if ($('up-hdr-peak')) { $('up-hdr-peak').value = String(cfg.hdrPeak); $('up-hdr-peak-val').textContent = cfg.hdrPeak + '%'; }
   if ($('up-sharpness')) { $('up-sharpness').value = String(cfg.sharpness); $('up-sharpness-val').textContent = cfg.sharpness + '%'; }
@@ -2266,6 +2304,11 @@ document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
     window.__retrotitlesUpscaler?.updateConfig({ [key]: val });
     syncUpscalerUI();
   });
+});
+
+$('up-fps-boost')?.addEventListener('change', event => {
+  window.__retrotitlesUpscaler?.updateConfig({ fpsBoost: event.target.checked });
+  syncUpscalerUI();
 });
 
 syncUpscalerUI();
@@ -2657,12 +2700,16 @@ function show(open) {
 
 let touchControlsOn = false;
 function syncPlayTouchButton(active) {
-  const button = $('play-touch-toggle'); button.hidden = $('stage').style.display === 'none';
-  button.setAttribute('aria-pressed', String(Boolean(active)));
-  button.textContent = active ? 'Hide touch controls' : 'Show touch controls';
+  const button = $('play-touch-toggle');
+  const locked = touchControlsBlockedByGamepad();
+  button.hidden = $('stage').style.display === 'none';
+  button.disabled = locked;
+  button.setAttribute('aria-pressed', String(!locked && Boolean(active)));
+  button.setAttribute('aria-label', locked ? 'Touch controls disabled while a gamepad is connected' : 'Toggle touch controls');
+  button.textContent = locked ? 'Touch controls locked by gamepad' : active ? 'Hide touch controls' : 'Show touch controls';
 }
 function setTouchControlsActive(active) {
-  touchControlsOn = Boolean(active);
+  touchControlsOn = Boolean(active) && !touchControlsBlockedByGamepad();
   $('ctl').setAttribute('aria-pressed', String(touchControlsOn));
   $('ctl').classList.toggle('lp-touch-active', touchControlsOn);
   $('ctl-label').textContent = touchControlsOn ? 'Hide screen controls' : 'Show screen controls';
@@ -2792,9 +2839,13 @@ function syncGameSettings() {
   } else { $('game-mute').checked = false; $('game-volume').value = '50'; }
   $('game-touch-controls').disabled = !active || (!ready && !customControlsAvailable);
   const virtualGamepad = ready ? emulator.getSettingValue?.('virtual-gamepad') : null;
-  $('game-touch-controls').checked = ready ? (virtualGamepad === null ? touchControlsEnabled : virtualGamepad !== 'disabled') : touchControlsOn;
+  const touchLocked = touchControlsBlockedByGamepad();
+  const touchActive = touchLocked ? false : ready
+    ? (virtualGamepad === null ? touchControlsEnabled : virtualGamepad !== 'disabled')
+    : touchControlsOn;
+  $('game-touch-controls').checked = touchLocked ? touchControlsEnabled : touchActive;
   $('play-touch-toggle').hidden = !active;
-  syncPlayTouchButton($('game-touch-controls').checked);
+  syncPlayTouchButton(touchActive);
   $('game-save-now').disabled = $('save-now').disabled;
   $('game-open-saves').disabled = $('save-manager').hidden;
 }
@@ -2867,7 +2918,7 @@ function play() {
   const f = $('fr');
   f.onload = () => {
     if (customControlsAvailable) {
-      const showControls = touchControlsEnabled && hasTouchInput();
+      const showControls = shouldShowTouchControls();
       setTouchControlsActive(showControls);
       f.contentWindow?.postMessage(showControls ? 'gr-show' : 'gr-hide', '*');
     }
@@ -3324,7 +3375,7 @@ $('drop').ondrop = async e => {
 window.addEventListener('message', event => {
   if (event.source === $('fr').contentWindow && event.data?.type === 'rt-controls-ready') {
     if (customControlsAvailable) {
-      const showControls = touchControlsEnabled && hasTouchInput();
+      const showControls = shouldShowTouchControls();
       setTouchControlsActive(showControls);
       $('fr').contentWindow.postMessage(showControls ? 'gr-show' : 'gr-hide', '*');
     }

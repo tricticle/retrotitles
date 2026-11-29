@@ -348,6 +348,7 @@
         <button type="button" class="lp-filter-chip" data-upscale-preset="pixel-smooth">Pixel Edge-XBR</button>
         <button type="button" class="lp-filter-chip" data-upscale-preset="crt-trinitron">CRT Trinitron</button>
         <button type="button" class="lp-filter-chip" data-upscale-preset="pixel-raw">Pixel Raw (Integer)</button>
+        <button type="button" class="lp-filter-chip" data-upscale-preset="default-graphics">Default Graphics (No Upscale)</button>
         <button type="button" class="lp-filter-chip" data-upscale-preset="native">Native Bypass</button>
        </div>
       </div>
@@ -369,6 +370,7 @@
          <option value="bicubic">Catmull-Rom Bicubic</option>
          <option value="crt">CRT Aperture + Scanlines</option>
          <option value="nearest">Nearest Neighbor</option>
+         <option value="none">None — Default Graphics</option>
         </select>
        </label>
        <label class="hub-ctrl-field">
@@ -400,6 +402,11 @@
         <span>Contrast <strong id="up-contrast-val" class="hub-mono">106%</strong></span>
         <input id="up-contrast" type="range" min="75" max="135" step="1" value="106">
        </label>
+       <label class="lp-setting-toggle" for="up-fps-boost">
+        <span>120 Hz frame smoothing (FPS boost)</span>
+        <input id="up-fps-boost" type="checkbox">
+       </label>
+       <p class="hub-upscaler-note">Blends captured frames for smoother motion on high-refresh displays. It does not change game logic and may add a frame of latency.</p>
       </div>
      </section>
 
@@ -503,6 +510,10 @@
       <label class="lp-setting-toggle" for="controls-virtual-gamepad">
        <span>Expose Virtual Analog Joystick API (360&deg; stick)</span>
        <input id="controls-virtual-gamepad" type="checkbox" checked>
+      </label>
+      <label class="lp-setting-toggle" for="controls-auto-touch-off">
+       <span>Disable on-screen touch controls while a gamepad is connected</span>
+       <input id="controls-auto-touch-off" type="checkbox" checked>
       </label>
       <label class="hub-slider-field" for="controls-deadzone">
        <span>Stick Deadzone <strong id="controls-deadzone-val" class="hub-mono">18%</strong></span>
