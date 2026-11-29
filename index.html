@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="launcher.css">
 <script src="upscaler.js" defer></script>
 <script src="setup-manager.js" defer></script>
+<script src="controls-manager.js" defer></script>
 <script>
 (()=> {
  const entries=window.__retrotitlesLogs=[];
@@ -448,88 +449,166 @@
    <!-- PANEL: CONTROLS STUDIO -->
    <section id="panel-controls" class="lp-tabpanel lp-controls-panel" role="tabpanel" aria-labelledby="tab-controls" tabindex="0" hidden>
     <div class="lp-library-heading lp-panel-heading">
-     <div><p class="lp-aside-label">INPUT STUDIO</p><h1>Controls &amp; Gamepads</h1></div>
+     <div><p class="lp-aside-label">INPUT STUDIO</p><h1>Controls, Joystick &amp; Key Mapper</h1></div>
+     <div class="hub-controls-top-actions">
+      <button id="controls-export-json" class="lp-button" type="button"><svg data-lucide="download" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Export Map</span></button>
+      <button id="controls-import-json-btn" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Import Map</span></button>
+      <input id="controls-import-json" class="lp-hidden-input" type="file" accept=".json,application/json" aria-label="Import control mappings JSON">
+     </div>
     </div>
+
+    <!-- MOVEMENT MODE & BEHAVIOR -->
+    <section class="lp-settings-group hub-movement-bar" aria-labelledby="movement-mode-title">
+     <div class="hub-movement-head">
+      <div>
+       <h2 id="movement-mode-title">Movement Mode</h2>
+       <p>Choose Analog Joystick mode, D-Pad buttons, or Both active by default across retro cores, browser games, and touch overlays.</p>
+      </div>
+      <div class="hub-seg-group" role="group" aria-label="Movement mode">
+       <button class="hub-seg-btn is-active" type="button" data-movement-mode="both" aria-pressed="true">Joystick + D-Pad (Default)</button>
+       <button class="hub-seg-btn" type="button" data-movement-mode="joystick" aria-pressed="false">Joystick Only</button>
+       <button class="hub-seg-btn" type="button" data-movement-mode="dpad" aria-pressed="false">D-Pad Buttons Only</button>
+      </div>
+     </div>
+     <div class="hub-movement-options">
+      <label class="lp-setting-toggle" for="controls-mirror-stick">
+       <span>Mirror Left Stick &harr; D-Pad (WASD &amp; Arrows both move)</span>
+       <input id="controls-mirror-stick" type="checkbox" checked>
+      </label>
+      <label class="lp-setting-toggle" for="controls-bridge-input">
+       <span>Bridge physical keyboard &amp; gamepad into browser games</span>
+       <input id="controls-bridge-input" type="checkbox" checked>
+      </label>
+      <label class="lp-setting-toggle" for="controls-virtual-gamepad">
+       <span>Expose Virtual Analog Joystick API (360&deg; stick)</span>
+       <input id="controls-virtual-gamepad" type="checkbox" checked>
+      </label>
+      <label class="hub-slider-field" for="controls-deadzone">
+       <span>Stick Deadzone <strong id="controls-deadzone-val" class="hub-mono">18%</strong></span>
+       <input id="controls-deadzone" type="range" min="5" max="45" step="1" value="18">
+      </label>
+     </div>
+    </section>
 
     <div class="hub-controls-grid">
      <section class="lp-settings-group hub-pad-visualizer-card" aria-labelledby="controller-status-title">
       <div class="hub-card-head">
-       <h2 id="controller-status-title">Live Controller Visualizer</h2>
+       <h2 id="controller-status-title">Live Interactive Controller</h2>
        <span id="gamepad-live-pill" class="hub-mono hub-dim">Waiting for input</span>
       </div>
-      <div class="hub-pad-svg-wrap" aria-hidden="true">
-       <svg id="hub-gamepad-svg" viewBox="0 0 420 220" class="hub-gamepad-svg">
+      <div class="hub-pad-svg-wrap">
+       <svg id="hub-gamepad-svg" viewBox="0 0 420 232" class="hub-gamepad-svg" role="img" aria-label="Interactive controller diagram — click any button or stick to bind">
+        <!-- Triggers L2/R2 & Bumpers L1/R1 -->
+        <rect class="pad-bumper pad-interactive" data-pad-action="l2" data-pad-btn="6" x="80" y="14" width="60" height="16" rx="5"/>
+        <text x="110" y="25" text-anchor="middle" class="pad-label">L2</text>
+        <rect class="pad-bumper pad-interactive" data-pad-action="r2" data-pad-btn="7" x="280" y="14" width="60" height="16" rx="5"/>
+        <text x="310" y="25" text-anchor="middle" class="pad-label">R2</text>
+        <rect class="pad-bumper pad-interactive" data-pad-action="l1" data-pad-btn="4" x="76" y="34" width="68" height="14" rx="7"/>
+        <text x="110" y="44" text-anchor="middle" class="pad-label">L1</text>
+        <rect class="pad-bumper pad-interactive" data-pad-action="r1" data-pad-btn="5" x="276" y="34" width="68" height="14" rx="7"/>
+        <text x="310" y="44" text-anchor="middle" class="pad-label">R1</text>
+
         <!-- Controller Silhouette -->
-        <path class="pad-shell" d="M105,52 C70,52 44,78 36,125 C28,172 48,196 74,196 C92,196 105,172 122,154 L298,154 C315,172 328,196 346,196 C372,196 392,172 384,125 C376,78 350,52 315,52 Z"/>
-        <rect class="pad-bumper" data-pad-btn="l1" x="78" y="38" width="66" height="14" rx="7"/>
-        <rect class="pad-bumper" data-pad-btn="r1" x="276" y="38" width="66" height="14" rx="7"/>
+        <path class="pad-shell" d="M105,52 C70,52 44,78 36,125 C28,172 48,198 74,198 C92,198 105,174 122,156 L298,156 C315,174 328,198 346,198 C372,198 392,172 384,125 C376,78 350,52 315,52 Z"/>
+
         <!-- D-Pad -->
         <g class="pad-dpad">
-         <rect class="pad-key" data-pad-action="up" data-pad-btn="12" x="102" y="76" width="22" height="24" rx="4"/>
-         <rect class="pad-key" data-pad-action="down" data-pad-btn="13" x="102" y="120" width="22" height="24" rx="4"/>
-         <rect class="pad-key" data-pad-action="left" data-pad-btn="14" x="80" y="98" width="24" height="22" rx="4"/>
-         <rect class="pad-key" data-pad-action="right" data-pad-btn="15" x="122" y="98" width="24" height="22" rx="4"/>
+         <rect class="pad-key pad-interactive" data-pad-action="up" data-pad-btn="12" x="102" y="76" width="22" height="24" rx="4"/>
+         <rect class="pad-key pad-interactive" data-pad-action="down" data-pad-btn="13" x="102" y="120" width="22" height="24" rx="4"/>
+         <rect class="pad-key pad-interactive" data-pad-action="left" data-pad-btn="14" x="80" y="98" width="24" height="22" rx="4"/>
+         <rect class="pad-key pad-interactive" data-pad-action="right" data-pad-btn="15" x="122" y="98" width="24" height="22" rx="4"/>
          <circle cx="113" cy="109" r="7" fill="currentColor" opacity="0.25"/>
         </g>
+
         <!-- Center Select/Start -->
-        <rect class="pad-key" data-pad-btn="8" x="174" y="102" width="24" height="12" rx="6"/>
-        <rect class="pad-key" data-pad-action="start" data-pad-btn="9" x="222" y="102" width="24" height="12" rx="6"/>
-        <text x="234" y="128" text-anchor="middle" class="pad-label">START</text>
+        <rect class="pad-key pad-interactive" data-pad-action="select" data-pad-btn="8" x="172" y="102" width="26" height="12" rx="6"/>
+        <text x="185" y="128" text-anchor="middle" class="pad-label">SEL</text>
+        <rect class="pad-key pad-interactive" data-pad-action="start" data-pad-btn="9" x="222" y="102" width="26" height="12" rx="6"/>
+        <text x="235" y="128" text-anchor="middle" class="pad-label">START</text>
+
         <!-- Face Buttons -->
         <g class="pad-face">
-         <circle class="pad-key" data-pad-action="y" data-pad-btn="2" cx="282" cy="108" r="13"/>
+         <circle class="pad-key pad-interactive" data-pad-action="y" data-pad-btn="2" cx="282" cy="108" r="13"/>
          <text x="282" y="112" text-anchor="middle" class="pad-btn-txt">Y</text>
-         <circle class="pad-key" data-pad-action="x" data-pad-btn="3" cx="308" cy="82" r="13"/>
+         <circle class="pad-key pad-interactive" data-pad-action="x" data-pad-btn="3" cx="308" cy="82" r="13"/>
          <text x="308" y="86" text-anchor="middle" class="pad-btn-txt">X</text>
-         <circle class="pad-key" data-pad-action="a" data-pad-btn="0" cx="308" cy="134" r="13"/>
+         <circle class="pad-key pad-interactive" data-pad-action="a" data-pad-btn="0" cx="308" cy="134" r="13"/>
          <text x="308" y="138" text-anchor="middle" class="pad-btn-txt">A</text>
-         <circle class="pad-key" data-pad-action="b" data-pad-btn="1" cx="334" cy="108" r="13"/>
+         <circle class="pad-key pad-interactive" data-pad-action="b" data-pad-btn="1" cx="334" cy="108" r="13"/>
          <text x="334" y="112" text-anchor="middle" class="pad-btn-txt">B</text>
         </g>
-        <!-- Analog Sticks -->
-        <circle class="pad-stick-well" cx="158" cy="144" r="18"/>
-        <circle id="pad-stick-left" class="pad-stick-knob" cx="158" cy="144" r="11"/>
-        <circle class="pad-stick-well" cx="262" cy="144" r="18"/>
-        <circle id="pad-stick-right" class="pad-stick-knob" cx="262" cy="144" r="11"/>
+
+        <!-- Analog Sticks (clickable for L3/R3 or stick capture) -->
+        <g class="pad-stick-group pad-interactive" data-pad-action="l_up" data-pad-stick="left">
+         <circle class="pad-stick-well" cx="158" cy="146" r="19"/>
+         <circle id="pad-stick-left" class="pad-stick-knob" data-pad-btn="10" cx="158" cy="146" r="11"/>
+         <text x="158" y="177" text-anchor="middle" class="pad-label">L-STICK</text>
+        </g>
+        <g class="pad-stick-group pad-interactive" data-pad-action="r_up" data-pad-stick="right">
+         <circle class="pad-stick-well" cx="262" cy="146" r="19"/>
+         <circle id="pad-stick-right" class="pad-stick-knob" data-pad-btn="11" cx="262" cy="146" r="11"/>
+         <text x="262" y="177" text-anchor="middle" class="pad-label">R-STICK</text>
+        </g>
        </svg>
       </div>
-      <p id="controller-status" aria-live="polite">Connect a USB or Bluetooth controller and press any button to inspect live inputs.</p>
-      <div id="gamepad-mapping-list" class="lp-mapping-list" aria-live="polite"></div>
+      <p id="controller-status" aria-live="polite">Connect a USB/Bluetooth controller or press mapped keyboard keys to test live inputs. Click any button on the diagram to bind it.</p>
+      <div id="gamepad-mapping-list" class="hub-pad-summary" aria-live="polite"></div>
      </section>
 
      <section class="lp-settings-group" aria-labelledby="keyboard-mapping-title">
       <div class="lp-group-heading lp-mapping-heading">
-       <h2 id="keyboard-mapping-title">Key Mapper</h2>
-       <label for="controls-system">Scope<select id="controls-system" aria-label="Choose system for keyboard mapping"></select></label>
+       <h2 id="keyboard-mapping-title">Full Key &amp; Gamepad Mapper</h2>
+       <div class="hub-mapper-scopes">
+        <label for="controls-player">Player
+         <select id="controls-player" aria-label="Choose player port">
+          <option value="0">Player 1</option>
+          <option value="1">Player 2</option>
+          <option value="2">Player 3</option>
+          <option value="3">Player 4</option>
+         </select>
+        </label>
+        <label for="controls-system">Scope<select id="controls-system" aria-label="Choose system or game scope"></select></label>
+       </div>
       </div>
+
       <div class="lp-profile-controls">
-       <label for="controls-profile">Preset
-        <select id="controls-profile" aria-label="Choose a keyboard preset">
+       <label for="controls-profile">Default Preset
+        <select id="controls-profile" aria-label="Choose a default key preset">
          <option value="custom">Custom mapping</option>
-         <option value="arrows">Arrows · Space / Z / X / C</option>
-         <option value="wasd">WASD · K / J / U / I</option>
-         <option value="ijkl">IJKL · Z / X / A / S</option>
+         <option value="default">Dual-Stick + D-Pad (Default)</option>
+         <option value="classic">Classic Retro (Arrows + Z/X/A/S)</option>
+         <option value="action_rpg">Action / Fighting (WASD + J/K/U/I)</option>
         </select>
        </label>
-       <button id="controls-reset" class="lp-button" type="button"><svg data-lucide="replace" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Reset</span></button>
+       <button id="controls-reset" class="lp-button" type="button"><svg data-lucide="replace" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Reset Defaults</span></button>
       </div>
-      <p id="controls-scope-note">Click any action button to capture a keystroke, or pick a key from the list.</p>
-      <div id="keyboard-mapping-list" class="lp-mapping-list"></div>
+
+      <div class="hub-map-categories" role="tablist" aria-label="Filter control actions">
+       <button class="lp-filter-chip" type="button" data-map-cat="all" aria-pressed="true">All (30)</button>
+       <button class="lp-filter-chip" type="button" data-map-cat="movement" aria-pressed="false">Joystick &amp; D-Pad</button>
+       <button class="lp-filter-chip" type="button" data-map-cat="face" aria-pressed="false">Face &amp; Menu</button>
+       <button class="lp-filter-chip" type="button" data-map-cat="shoulders" aria-pressed="false">Shoulders &amp; R-Stick</button>
+       <button class="lp-filter-chip" type="button" data-map-cat="hotkeys" aria-pressed="false">Hotkeys</button>
+      </div>
+
+      <p id="controls-scope-note">Click Primary or Alt to capture any keyboard key, or click Pad to capture a controller button/axis.</p>
+      <div id="keyboard-mapping-list" class="lp-mapping-list hub-full-mapper"></div>
      </section>
     </div>
 
     <section class="lp-settings-group" aria-labelledby="touch-layout-title">
      <div class="hub-card-head">
-      <h2 id="touch-layout-title">On-Screen Touch Overlay</h2>
+      <h2 id="touch-layout-title">On-Screen Touch &amp; Virtual Joystick Overlay</h2>
       <label class="lp-setting-toggle" for="touch-controls-toggle"><span>Show when supported</span><input id="touch-controls-toggle" type="checkbox" checked></label>
      </div>
      <div class="hub-touch-studio">
-      <div class="lp-touch-preview" aria-hidden="true">
-       <div class="lp-touch-preview-pad"><span>↑</span><span>←</span><span>◎</span><span>→</span><span>↓</span></div>
+      <div id="touch-preview-box" class="lp-touch-preview" data-mode="both" aria-hidden="true">
+       <div class="lp-touch-preview-stick" title="Analog Joystick"><span>◎</span></div>
+       <div class="lp-touch-preview-pad" title="D-Pad"><span>↑</span><span>←</span><span>→</span><span>↓</span></div>
        <div class="lp-touch-preview-actions"><span>X</span><span>Y</span><span>A</span><span>B</span></div>
       </div>
       <div class="hub-touch-copy">
-       <p>Browser, Flash, and Python titles use the custom glass touch controller with drag-to-arrange layout per game. EmulatorJS titles use the core&apos;s native virtual gamepad.</p>
+       <p id="touch-mode-summary">Both Analog Joystick and D-Pad are active by default. Drag elements anywhere in Arrange Mode during gameplay; layouts save per game.</p>
        <button id="ctl" class="lp-button" type="button" aria-pressed="false" hidden><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="ctl-label">Show screen controls</span></button>
       </div>
      </div>
@@ -646,8 +725,9 @@
    </section>
    <section class="lp-settings-group" aria-labelledby="game-controls-title">
     <h2 id="game-controls-title">Controls</h2>
+    <label class="lp-setting-row" for="game-movement-mode"><span>Movement mode</span><select id="game-movement-mode"><option value="both">Joystick + D-Pad (Default)</option><option value="joystick">Joystick Only</option><option value="dpad">D-Pad Buttons Only</option></select></label>
     <label class="lp-setting-toggle" for="game-touch-controls"><span>Touch controls</span><input id="game-touch-controls" type="checkbox"></label>
-    <button id="game-controls-link" class="lp-button" type="button">Open Controls Studio</button>
+    <button id="game-controls-link" class="lp-button" type="button">Open Controls &amp; Key Mapper</button>
    </section>
    <section class="lp-settings-group" aria-labelledby="game-saves-title">
     <h2 id="game-saves-title">Save states</h2>

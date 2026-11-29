@@ -645,7 +645,59 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     addEventListener('pagehide', () => { clearInterval(timer); window.__rtCleanup(); });
   };
 
-  return HEAD + '<style>html,body{margin:0;height:100%;background:transparent}#game{width:100%;height:100%}</style></head><body><div id="game"></div><script>\n(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(emulatorOptions(system)) + ';EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
+  const CM = window.__retrotitlesControls;
+  const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18 };
+  const ejsControls = CM ? CM.buildEjsDefaultControls(controlMappings, activeControlScope, system) : null;
+  const ejsVirtualGamepad = CM ? CM.buildEjsVirtualGamepadSettings(system, prefs.movementMode) : null;
+  const ejsBridgeTable = CM ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, system, prefs) : {};
+  const ejsExtraFn = function (initialBridge) {
+    let bridge = initialBridge || {};
+    const activeKeys = new Set();
+    const stickIds = new Set([16, 17, 18, 19, 20, 21, 22, 23]);
+    const fireBridge = (e, down) => {
+      const emu = window.EJS_emulator;
+      if (!emu || !emu.started || !emu.gameManager) return;
+      if (emu.settingsMenu?.style.display !== 'none' || emu.isPopupOpen?.()) return;
+      const ids = bridge[e.keyCode];
+      if (!ids || !ids.length) return;
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        emu.gameManager.simulateInput(0, id, down ? (stickIds.has(id) ? 0x7fff : 1) : 0);
+      }
+    };
+    window.addEventListener('keydown', e => {
+      if (e.repeat) return;
+      if (activeKeys.has(e.keyCode)) return;
+      activeKeys.add(e.keyCode);
+      fireBridge(e, true);
+    });
+    window.addEventListener('keyup', e => {
+      activeKeys.delete(e.keyCode);
+      fireBridge(e, false);
+    });
+    window.addEventListener('blur', () => {
+      const emu = window.EJS_emulator;
+      if (!emu?.gameManager) return;
+      activeKeys.forEach(kc => {
+        (bridge[kc] || []).forEach(id => emu.gameManager.simulateInput(0, id, 0));
+      });
+      activeKeys.clear();
+    });
+    window.addEventListener('message', ev => {
+      if (ev.source !== parent || ev.data?.type !== 'rt-controls-update') return;
+      if (ev.data.ejsBridge) bridge = ev.data.ejsBridge;
+      const emu = window.EJS_emulator;
+      if (emu && ev.data.ejsControls) {
+        try {
+          emu.defaultControllers = JSON.parse(JSON.stringify(ev.data.ejsControls));
+          emu.controls = JSON.parse(JSON.stringify(ev.data.ejsControls));
+          emu.setupKeys?.();
+        } catch (err) {}
+      }
+    });
+  };
+
+  return HEAD + '<style>html,body{margin:0;height:100%;background:transparent}#game{width:100%;height:100%}.ejs_virtualGamepad_left{height:165px!important;width:138px!important}.ejs_virtualGamepad_left .b_stick{width:118px;height:118px;position:relative}.ejs_virtualGamepad_left .b_dpad{width:92px!important;height:92px!important;z-index:2}</style></head><body><div id="game"></div><script>\n(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(emulatorOptions(system)) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
 }
 
 async function prepareRom(source, system, title, streamed, loadId) {
@@ -754,60 +806,293 @@ async function build(z, loadId = loadSequence) {
   return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
 }
 
-/* ==================== MODERN DARK-GRAPHITE TOUCH CONTROLLER ==================== */
-const CTRL_FN = function (scope, fallbackScope, configuredMap, configuredLayout) {
+/* ==================== FULL JOYSTICK + D-PAD OVERLAY & INPUT BRIDGE ==================== */
+const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLayout, initialPrefs, keySpecsTable, initialDefaults) {
   if (window.__grcLoader) return; window.__grcLoader = true;
+  var SPECS = keySpecsTable || {};
+  var DEF_FULL = initialDefaults || {};
+  var prefs = Object.assign({ movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 }, initialPrefs || {});
+  var scopeName = scope || 'default';
+  var map = {};
+
+  function cloneFullMap(src) {
+    var out = {};
+    var k;
+    for (k in DEF_FULL) {
+      var d = DEF_FULL[k] || {};
+      var s = src && src[k];
+      if (typeof s === 'string') out[k] = { key: s, alt: d.alt || '', pad: d.pad || '' };
+      else if (s && typeof s === 'object') out[k] = { key: typeof s.key === 'string' ? s.key : (d.key || ''), alt: typeof s.alt === 'string' ? s.alt : (d.alt || ''), pad: typeof s.pad === 'string' ? s.pad : (d.pad || '') };
+      else out[k] = { key: d.key || '', alt: d.alt || '', pad: d.pad || '' };
+    }
+    return out;
+  }
+  map = cloneFullMap(configuredFullMap);
+
+  var layoutKeys = ['stick', 'pad', 'a', 'b', 'x', 'y', 'l1', 'r1', 'select', 'start'];
+  var controlElements = {}, layout = {}, layoutMode = false, doneButton = null;
+  layoutKeys.forEach(function (key) {
+    var saved = configuredLayout && configuredLayout[key];
+    if (saved && Number.isFinite(Number(saved.x)) && Number.isFinite(Number(saved.y))) {
+      layout[key] = { x: Math.max(4, Math.min(96, Number(saved.x))), y: Math.max(6, Math.min(94, Number(saved.y))) };
+    }
+  });
+
+  function spec(n) {
+    if (!n || n === 'None') return null;
+    if (SPECS[n]) return SPECS[n];
+    if (/^[A-Z]$/.test(n)) return { keyCode: n.charCodeAt(0), code: 'Key' + n, key: n.toLowerCase(), label: n };
+    if (/^[0-9]$/.test(n)) return { keyCode: n.charCodeAt(0), code: 'Digit' + n, key: n, label: n };
+    return null;
+  }
+
+  // Output key dispatched to the game for each action (default keys expected by HTML5/Flash games)
+  function defaultTargetKey(action) {
+    if (action === 'l_up' || action === 'up') return 'ArrowUp';
+    if (action === 'l_down' || action === 'down') return 'ArrowDown';
+    if (action === 'l_left' || action === 'left') return 'ArrowLeft';
+    if (action === 'l_right' || action === 'right') return 'ArrowRight';
+    var d = DEF_FULL[action];
+    return (d && d.key) || (map[action] && map[action].key) || '';
+  }
+
+  function targetEl() {
+    var a = document.activeElement;
+    if (a && a !== document.body && a !== document.documentElement) return a;
+    return document.querySelector('canvas,ruffle-player,ruffle-embed') || document;
+  }
+
+  function fireKey(type, keyName) {
+    var s = spec(keyName);
+    if (!s || !s.keyCode) return;
+    var ev = new KeyboardEvent(type, { key: s.key, code: s.code, bubbles: true, cancelable: true });
+    ev.__rtSynthetic = true;
+    ['keyCode', 'which'].forEach(function (p) { try { Object.defineProperty(ev, p, { get: function () { return s.keyCode; } }); } catch (x) {} });
+    targetEl().dispatchEvent(ev);
+  }
+
+  // Virtual HTML5 Analog Gamepad state (axes[0..3] + buttons[0..16])
+  var vAxes = [0, 0, 0, 0];
+  var vBtns = new Array(17).fill(false);
+  var ACTION_TO_VBTN = { a: 0, b: 1, x: 2, y: 3, l1: 4, r1: 5, l2: 6, r2: 7, select: 8, start: 9, l3: 10, r3: 11, up: 12, down: 13, left: 14, right: 15 };
+  var origGetGamepads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : null;
+  if (origGetGamepads && !navigator.__rtGamepadWrapped) {
+    navigator.__rtGamepadWrapped = true;
+    try {
+      Object.defineProperty(navigator, 'getGamepads', {
+        configurable: true,
+        value: function () {
+          var real = Array.from(origGetGamepads() || []);
+          if (!prefs.joystickAsAnalogGamepad) return real;
+          var anyActive = vBtns.some(Boolean) || vAxes.some(function (v) { return Math.abs(v) > 0.01; });
+          var buttons = vBtns.map(function (pressed) { return { pressed: pressed, touched: pressed, value: pressed ? 1 : 0 }; });
+          var virtualPad = {
+            id: 'RetroTitles Virtual Joystick (STANDARD GAMEPAD)',
+            index: real.length,
+            connected: true,
+            mapping: 'standard',
+            timestamp: performance.now(),
+            axes: vAxes.slice(),
+            buttons: buttons,
+            vibrationActuator: null
+          };
+          if (!real.length || anyActive) real.push(virtualPad);
+          return real;
+        }
+      });
+    } catch (err) {}
+  }
+
+  // Unified Action Press / Release engine
+  var actionPresses = {}, keyPresses = {}, pointerActions = new Map();
+  function resolveOutputKeysForAction(a) {
+    var keys = [];
+    var entry = map[a];
+    if (entry && entry.key) keys.push(entry.key);
+    else {
+      var fallback = defaultTargetKey(a);
+      if (fallback) keys.push(fallback);
+    }
+    if (prefs.mirrorStickAndDpad) {
+      if (a === 'l_up' && map.up && map.up.key && keys.indexOf(map.up.key) < 0) keys.push(map.up.key);
+      if (a === 'l_down' && map.down && map.down.key && keys.indexOf(map.down.key) < 0) keys.push(map.down.key);
+      if (a === 'l_left' && map.left && map.left.key && keys.indexOf(map.left.key) < 0) keys.push(map.left.key);
+      if (a === 'l_right' && map.right && map.right.key && keys.indexOf(map.right.key) < 0) keys.push(map.right.key);
+    }
+    return keys;
+  }
+
+  function updateStickAxesFromDigital() {
+    var x = 0, y = 0;
+    if (actionPresses.l_left || (prefs.mirrorStickAndDpad && actionPresses.left)) x -= 1;
+    if (actionPresses.l_right || (prefs.mirrorStickAndDpad && actionPresses.right)) x += 1;
+    if (actionPresses.l_up || (prefs.mirrorStickAndDpad && actionPresses.up)) y -= 1;
+    if (actionPresses.l_down || (prefs.mirrorStickAndDpad && actionPresses.down)) y += 1;
+    if (!stickPointerActive) {
+      vAxes[0] = x;
+      vAxes[1] = y;
+    }
+    var rx = 0, ry = 0;
+    if (actionPresses.r_left) rx -= 1;
+    if (actionPresses.r_right) rx += 1;
+    if (actionPresses.r_up) ry -= 1;
+    if (actionPresses.r_down) ry += 1;
+    vAxes[2] = rx;
+    vAxes[3] = ry;
+  }
+
+  function press(a, silentKey) {
+    actionPresses[a] = (actionPresses[a] || 0) + 1;
+    if (actionPresses[a] > 1) return;
+    if (ACTION_TO_VBTN[a] !== undefined) vBtns[ACTION_TO_VBTN[a]] = true;
+    updateStickAxesFromDigital();
+    if (silentKey) return;
+    try { navigator.vibrate && navigator.vibrate(7); } catch (e) {}
+    var keys = resolveOutputKeysForAction(a);
+    keys.forEach(function (k) {
+      var count = keyPresses[k] || 0;
+      keyPresses[k] = count + 1;
+      if (!count) fireKey('keydown', k);
+    });
+  }
+
+  function release(a, silentKey) {
+    if (!actionPresses[a]) return;
+    if (actionPresses[a] > 1) { actionPresses[a]--; return; }
+    delete actionPresses[a];
+    if (ACTION_TO_VBTN[a] !== undefined) vBtns[ACTION_TO_VBTN[a]] = false;
+    updateStickAxesFromDigital();
+    if (silentKey) return;
+    var keys = resolveOutputKeysForAction(a);
+    keys.forEach(function (k) {
+      var count = keyPresses[k] || 0;
+      if (count <= 1) { delete keyPresses[k]; fireKey('keyup', k); }
+      else keyPresses[k] = count - 1;
+    });
+  }
+
+  function setPointerActions(id, actions) {
+    var next = new Set(actions), previous = pointerActions.get(id) || new Set();
+    previous.forEach(function (action) { if (!next.has(action)) release(action); });
+    next.forEach(function (action) { if (!previous.has(action)) press(action); });
+    if (next.size) pointerActions.set(id, next); else pointerActions.delete(id);
+  }
+  function releasePointer(id) { setPointerActions(id, []); }
+  function releaseAll() {
+    pointerActions.forEach(function (_, id) { releasePointer(id); });
+    Object.keys(actionPresses).forEach(function (action) { actionPresses[action] = 1; release(action); });
+    vAxes[0] = vAxes[1] = vAxes[2] = vAxes[3] = 0;
+  }
+
+  // Physical Keyboard -> Mapped Actions Bridge (works even when touch UI is hidden)
+  var physDownCodes = new Map();
+  function findActionsForPhysicalKey(code, key) {
+    var matched = [];
+    Object.keys(map).forEach(function (actionId) {
+      var entry = map[actionId];
+      if (!entry) return;
+      [entry.key, entry.alt].forEach(function (bound) {
+        if (!bound) return;
+        var s = spec(bound);
+        if (s && (s.code === code || s.key.toLowerCase() === String(key || '').toLowerCase())) {
+          if (matched.indexOf(actionId) < 0) matched.push(actionId);
+        }
+      });
+    });
+    return matched;
+  }
+
+  window.addEventListener('keydown', function (e) {
+    if (e.__rtSynthetic || !prefs.bridgePhysicalInput) return;
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    var actions = findActionsForPhysicalKey(e.code, e.key);
+    if (!actions.length) return;
+    if (e.repeat) return;
+    var triggered = [];
+    actions.forEach(function (a) {
+      var targetK = defaultTargetKey(a);
+      var ts = targetK ? spec(targetK) : null;
+      var sameAsTyped = ts && (ts.code === e.code || ts.key.toLowerCase() === String(e.key || '').toLowerCase());
+      if (sameAsTyped) {
+        press(a, true);
+        triggered.push({ action: a, silent: true });
+      } else {
+        press(a, false);
+        triggered.push({ action: a, silent: false });
+      }
+      if (prefs.mirrorStickAndDpad) {
+        var mirror = { l_up: 'up', l_down: 'down', l_left: 'left', l_right: 'right', up: 'l_up', down: 'l_down', left: 'l_left', right: 'l_right' }[a];
+        if (mirror) {
+          var mk = defaultTargetKey(mirror);
+          var ms = mk ? spec(mk) : null;
+          var mirrorSame = ms && (ms.code === e.code);
+          press(mirror, mirrorSame);
+          triggered.push({ action: mirror, silent: mirrorSame });
+        }
+      }
+    });
+    if (triggered.length) physDownCodes.set(e.code, triggered);
+  }, true);
+
+  window.addEventListener('keyup', function (e) {
+    if (e.__rtSynthetic) return;
+    var list = physDownCodes.get(e.code);
+    if (!list) return;
+    physDownCodes.delete(e.code);
+    list.forEach(function (item) { release(item.action, item.silent); });
+  }, true);
+
+  // Physical Gamepad -> Mapped Browser Keys & Analog Bridge
+  var prevPadActions = new Set();
+  function pollPhysicalGamepad() {
+    if (prefs.bridgePhysicalInput && origGetGamepads) {
+      var pads = Array.from(origGetGamepads() || []).filter(Boolean);
+      var p = pads[0];
+      var nextPadActions = new Set();
+      if (p) {
+        var dz = prefs.deadzone || 0.18;
+        var ax0 = p.axes[0] || 0, ax1 = p.axes[1] || 0;
+        if (ax0 < -dz) nextPadActions.add('l_left');
+        if (ax0 > dz) nextPadActions.add('l_right');
+        if (ax1 < -dz) nextPadActions.add('l_up');
+        if (ax1 > dz) nextPadActions.add('l_down');
+        if (prefs.mirrorStickAndDpad) {
+          if (ax0 < -dz) nextPadActions.add('left');
+          if (ax0 > dz) nextPadActions.add('right');
+          if (ax1 < -dz) nextPadActions.add('up');
+          if (ax1 > dz) nextPadActions.add('down');
+        }
+        var btnToAction = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 4: 'l1', 5: 'r1', 6: 'l2', 7: 'r2', 8: 'select', 9: 'start', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+        Object.keys(btnToAction).forEach(function (idx) {
+          if (p.buttons[Number(idx)] && p.buttons[Number(idx)].pressed) nextPadActions.add(btnToAction[idx]);
+        });
+      }
+      prevPadActions.forEach(function (a) { if (!nextPadActions.has(a)) release(a); });
+      nextPadActions.forEach(function (a) { if (!prevPadActions.has(a)) press(a); });
+      prevPadActions = nextPadActions;
+    }
+    requestAnimationFrame(pollPhysicalGamepad);
+  }
+  requestAnimationFrame(pollPhysicalGamepad);
+
+  var stickPointerActive = false;
+
+  function save() {
+    var savedMaps = {};
+    try { savedMaps = JSON.parse(localStorage.getItem('retrotitles-control-mappings') || '{}') || {}; } catch (e) {}
+    savedMaps[scopeName] = map;
+    try { localStorage.setItem('retrotitles-control-mappings', JSON.stringify(savedMaps)); } catch (e) {}
+    parent.postMessage({ type: 'rt-controls-save', scope: scopeName, mapping: map }, '*');
+  }
+
+  function savePrefsToHost() {
+    try { localStorage.setItem('retrotitles-input-prefs', JSON.stringify(prefs)); } catch (e) {}
+    parent.postMessage({ type: 'rt-prefs-save', prefs: prefs }, '*');
+  }
+
   function createControls() {
     if (window.__grc) return; window.__grc = true;
-    var SP = { ArrowUp: [38, 'ArrowUp', 'ArrowUp'], ArrowDown: [40, 'ArrowDown', 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft', 'ArrowLeft'], ArrowRight: [39, 'ArrowRight', 'ArrowRight'], Space: [32, 'Space', ' '], Enter: [13, 'Enter', 'Enter'], Shift: [16, 'ShiftLeft', 'Shift'], Control: [17, 'ControlLeft', 'Control'], Escape: [27, 'Escape', 'Escape'], Tab: [9, 'Tab', 'Tab'] };
-    var NAMES = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'W', 'A', 'S', 'D', 'I', 'J', 'K', 'L', 'U', 'Space', 'Enter', 'Shift', 'Control', 'Escape', 'Tab', 'Z', 'X', 'C', 'V', 'E', 'Q', 'F', 'R', '1', '2', '3', '4'];
-    var ACT = [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['start', 'Start']];
-    var DEF = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', a: 'Space', b: 'Z', x: 'X', y: 'C', start: 'Enter' };
-    var map = {}, k; for (k in DEF) map[k] = DEF[k];
-    var scopeName = scope || 'default', savedMaps = {}, sv = configuredMap || null;
-    var layoutKeys = ['pad', 'a', 'b', 'x', 'y', 'start'], controlElements = {}, layout = {}, layoutMode = false, doneButton = null;
-    layoutKeys.forEach(function (key) { var saved = configuredLayout && configuredLayout[key]; if (saved && Number.isFinite(Number(saved.x)) && Number.isFinite(Number(saved.y))) layout[key] = { x: Math.max(4, Math.min(96, Number(saved.x))), y: Math.max(6, Math.min(94, Number(saved.y))) }; });
-    if (!sv) {
-      try { savedMaps = JSON.parse(localStorage.getItem('retrotitles-control-mappings') || '{}') || {}; } catch (e) {}
-      sv = savedMaps[scopeName] || savedMaps[fallbackScope || ''] || savedMaps.default || null;
-      if (!sv) try { sv = JSON.parse(localStorage.getItem('gr-keys')); } catch (e) {}
-    }
-    if (sv) for (k in sv) if (map[k] && NAMES.indexOf(sv[k]) > -1) map[k] = sv[k];
-    function save() {
-      savedMaps[scopeName] = map;
-      try {
-        if (scopeName === 'default') localStorage.setItem('gr-keys', JSON.stringify(map));
-        localStorage.setItem('retrotitles-control-mappings', JSON.stringify(savedMaps));
-      } catch (e) { parent.postMessage({ type: 'rt-controls-save', scope: scopeName, mapping: map }, '*'); }
-    }
-    function spec(n) { if (SP[n]) return { keyCode: SP[n][0], code: SP[n][1], key: SP[n][2] }; if (/^[0-9]$/.test(n)) return { keyCode: n.charCodeAt(0), code: 'Digit' + n, key: n }; return { keyCode: n.charCodeAt(0), code: 'Key' + n, key: n.toLowerCase() }; }
-    function target() { var a = document.activeElement; if (a && a !== document.body && a !== document.documentElement) return a; return document.querySelector('canvas,ruffle-player,ruffle-embed') || document; }
-    function fire(type, n) { var s = spec(n), e = new KeyboardEvent(type, { key: s.key, code: s.code, bubbles: true, cancelable: true }); ['keyCode', 'which'].forEach(function (p) { try { Object.defineProperty(e, p, { get: function () { return s.keyCode; } }); } catch (x) {} }); target().dispatchEvent(e); }
-    var down = {}, actionPresses = {}, keyPresses = {}, pointerActions = new Map();
-    function press(a) {
-      var key = map[a]; if (!key) return;
-      actionPresses[a] = (actionPresses[a] || 0) + 1;
-      if (actionPresses[a] > 1) return;
-      try { navigator.vibrate && navigator.vibrate(8); } catch (e) {}
-      down[a] = key; var count = keyPresses[key] || 0; keyPresses[key] = count + 1; if (!count) fire('keydown', key);
-    }
-    function release(a) {
-      if (!actionPresses[a]) return;
-      if (actionPresses[a] > 1) { actionPresses[a]--; return; }
-      delete actionPresses[a]; var key = down[a]; delete down[a]; var count = keyPresses[key] || 0;
-      if (count <= 1) { delete keyPresses[key]; fire('keyup', key); } else keyPresses[key] = count - 1;
-    }
-    function setPointerActions(id, actions) {
-      var next = new Set(actions), previous = pointerActions.get(id) || new Set();
-      previous.forEach(function (action) { if (!next.has(action)) release(action); });
-      next.forEach(function (action) { if (!previous.has(action)) press(action); });
-      if (next.size) pointerActions.set(id, next); else pointerActions.delete(id);
-    }
-    function releasePointer(id) { setPointerActions(id, []); }
-    function releaseAll() {
-      pointerActions.forEach(function (actions, id) { releasePointer(id); });
-      Object.keys(actionPresses).forEach(function (action) { actionPresses[action] = 1; release(action); });
-    }
     function applyLayout() {
       Object.keys(controlElements).forEach(function (key) {
         var element = controlElements[key], position = layout[key];
@@ -816,12 +1101,23 @@ const CTRL_FN = function (scope, fallbackScope, configuredMap, configuredLayout)
       });
     }
     function persistLayout() {
-      var safeLayout = {}; layoutKeys.forEach(function (key) { var position = layout[key]; if (position) safeLayout[key] = { x: Math.max(4, Math.min(96, Number(position.x))), y: Math.max(6, Math.min(94, Number(position.y))) }; }); layout = safeLayout;
-      try { var stored = JSON.parse(localStorage.getItem('retrotitles-touch-layouts') || '{}'); if (!stored || typeof stored !== 'object' || Array.isArray(stored)) stored = {}; stored[scopeName] = safeLayout; localStorage.setItem('retrotitles-touch-layouts', JSON.stringify(stored)); } catch (error) {}
+      var safeLayout = {};
+      layoutKeys.forEach(function (key) {
+        var position = layout[key];
+        if (position) safeLayout[key] = { x: Math.max(4, Math.min(96, Number(position.x))), y: Math.max(6, Math.min(94, Number(position.y))) };
+      });
+      layout = safeLayout;
+      try {
+        var stored = JSON.parse(localStorage.getItem('retrotitles-touch-layouts') || '{}');
+        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) stored = {};
+        stored[scopeName] = safeLayout;
+        localStorage.setItem('retrotitles-touch-layouts', JSON.stringify(stored));
+      } catch (error) {}
       parent.postMessage({ type: 'rt-controls-layout-save', scope: scopeName, layout: safeLayout }, '*');
     }
     function beginDrag(element, key, event) {
-      event.preventDefault(); var rect = element.getBoundingClientRect(), offsetX = event.clientX - (rect.left + rect.width / 2), offsetY = event.clientY - (rect.top + rect.height / 2), startX = event.clientX, startY = event.clientY, moved = false, pointerId = event.pointerId;
+      event.preventDefault();
+      var rect = element.getBoundingClientRect(), offsetX = event.clientX - (rect.left + rect.width / 2), offsetY = event.clientY - (rect.top + rect.height / 2), startX = event.clientX, startY = event.clientY, moved = false, pointerId = event.pointerId;
       try { element.setPointerCapture(pointerId); } catch (error) {}
       function move(next) {
         if (next.pointerId !== pointerId) return;
@@ -829,72 +1125,309 @@ const CTRL_FN = function (scope, fallbackScope, configuredMap, configuredLayout)
         layout[key] = { x: cx / window.innerWidth * 100, y: cy / window.innerHeight * 100 }; applyLayout(); if (Math.hypot(next.clientX - startX, next.clientY - startY) > 3) moved = true;
       }
       function finish(next) {
-        if (next.pointerId !== pointerId) return; element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', finish); element.removeEventListener('pointercancel', finish); element.removeEventListener('lostpointercapture', finish); if (moved) persistLayout();
+        if (next.pointerId !== pointerId) return;
+        element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', finish); element.removeEventListener('pointercancel', finish); element.removeEventListener('lostpointercapture', finish);
+        if (moved) persistLayout();
       }
       element.addEventListener('pointermove', move); element.addEventListener('pointerup', finish); element.addEventListener('pointercancel', finish); element.addEventListener('lostpointercapture', finish);
     }
     function nudgeControl(key, dx, dy) {
-      var position = layout[key], element = controlElements[key]; if (!position) { var rect = element.getBoundingClientRect(); position = { x: (rect.left + rect.width / 2) / window.innerWidth * 100, y: (rect.top + rect.height / 2) / window.innerHeight * 100 }; }
+      var position = layout[key], element = controlElements[key];
+      if (!position && element) { var rect = element.getBoundingClientRect(); position = { x: (rect.left + rect.width / 2) / window.innerWidth * 100, y: (rect.top + rect.height / 2) / window.innerHeight * 100 }; }
+      if (!position) return;
       layout[key] = { x: Math.max(4, Math.min(96, position.x + dx * 2)), y: Math.max(6, Math.min(94, position.y + dy * 2)) }; applyLayout(); persistLayout();
     }
     function setLayoutMode(enabled) {
-      layoutMode = Boolean(enabled); root.classList.toggle('is-arranging', layoutMode); if (doneButton) doneButton.style.display = layoutMode ? 'flex' : 'none';
+      layoutMode = Boolean(enabled); root.classList.toggle('is-arranging', layoutMode);
+      if (doneButton) doneButton.style.display = layoutMode ? 'flex' : 'none';
       if (layoutMode) { releaseAll(); pn.style.display = 'none'; doneButton.focus(); }
     }
     function bot(n) { return 'bottom:calc(' + n + 'px + env(safe-area-inset-bottom,0px));'; }
     var st = document.createElement('style');
-    st.textContent = '#grc{--grc-size:clamp(50px,15vw,62px);position:fixed;inset:0;z-index:2147483647;pointer-events:none;display:none;font:700 13px system-ui,sans-serif;user-select:none;-webkit-user-select:none}#grc *{box-sizing:border-box;touch-action:none}.grb{position:absolute;display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(232,236,242,.26);border-radius:50%;background:rgba(19,22,28,.8);color:#e8ecf2;font:inherit;box-shadow:0 6px 20px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.06);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);-webkit-tap-highlight-color:transparent;transition:transform 90ms ease,background-color 90ms ease}.grb.on,.grb:active{background:rgba(240,180,76,.92);color:#13161c;border-color:#ffe3a8;transform:scale(.95)}.grb:focus-visible{outline:2px solid #f0b44c;outline-offset:2px}.grdpad{left:max(14px,env(safe-area-inset-left,0px));' + bot(18) + 'width:clamp(118px,35vw,148px);height:clamp(118px,35vw,148px);border-color:rgba(232,236,242,.22);background:radial-gradient(circle,rgba(240,180,76,.22) 0 14%,rgba(26,30,38,.86) 15% 100%);touch-action:none}.grdpad-knob{position:absolute;left:50%;top:50%;width:38%;height:38%;transform:translate(-50%,-50%);border:1px solid rgba(240,180,76,.65);border-radius:50%;background:linear-gradient(145deg,#333946,#1d222c);box-shadow:0 3px 12px rgba(0,0,0,.5);pointer-events:none}.grbutton{width:var(--grc-size);height:var(--grc-size);font-size:15px}.grbutton[data-action="start"]{left:50%;' + bot(18) + 'width:68px;height:32px;transform:translateX(-50%);border-radius:6px;font-size:10px;letter-spacing:.08em}.grbutton[data-action="a"]{right:max(14px,env(safe-area-inset-right,0px));' + bot(18 + 62) + '}.grbutton[data-action="b"]{right:calc(var(--grc-size) + 24px);' + bot(18) + '}.grbutton[data-action="x"]{right:calc(var(--grc-size) + 24px);bottom:calc(18px + var(--grc-size,62px) + env(safe-area-inset-bottom,0px));}.grbutton[data-action="y"]{right:calc(var(--grc-size) * 2 + 34px);bottom:calc(18px + var(--grc-size,62px) * .52 + env(safe-area-inset-bottom,0px));}#grp{position:absolute;right:12px;top:calc(58px + env(safe-area-inset-top,0px));width:min(320px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:16px;border:1px solid rgba(232,236,242,.16);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.6);pointer-events:auto;display:none}#grp,#grp *{touch-action:auto}#grp [data-title]{margin:0 0 10px;font-size:14px}#grp label{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:40px;margin:0;border-top:1px solid rgba(232,236,242,.08);font-size:12px}#grp select,#grp button{min-height:36px;padding:0 10px;border:1px solid rgba(232,236,242,.16);border-radius:6px;background:#0e1015;color:#e8ecf2;font:inherit}#grp .gr-actions{display:flex;gap:8px;margin-top:12px}#grp .gr-actions button{flex:1}';
+    st.textContent =
+      '#grc{--grc-size:clamp(46px,13.5vw,58px);position:fixed;inset:0;z-index:2147483647;pointer-events:none;display:none;font:700 12px system-ui,sans-serif;user-select:none;-webkit-user-select:none}' +
+      '#grc *{box-sizing:border-box;touch-action:none}' +
+      '.grb{position:absolute;display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(232,236,242,.26);border-radius:50%;background:rgba(19,22,28,.82);color:#e8ecf2;font:inherit;box-shadow:0 6px 20px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.06);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);-webkit-tap-highlight-color:transparent;transition:transform 80ms ease,background-color 80ms ease}' +
+      '.grb.on,.grb:active{background:rgba(240,180,76,.92);color:#13161c;border-color:#ffe3a8;transform:scale(.94)}' +
+      '.grb:focus-visible{outline:2px solid #f0b44c;outline-offset:2px}' +
+      '.grstick{left:max(14px,env(safe-area-inset-left,0px));' + bot(18) + 'width:clamp(118px,32vw,144px);height:clamp(118px,32vw,144px);border-color:rgba(240,180,76,.4);background:radial-gradient(circle,rgba(240,180,76,.14) 0 28%,rgba(19,22,28,.86) 29% 100%)}' +
+      '.grstick-ring{position:absolute;inset:18%;border:1px dashed rgba(232,236,242,.18);border-radius:50%;pointer-events:none}' +
+      '.grstick-knob{position:absolute;left:50%;top:50%;width:42%;height:42%;transform:translate(-50%,-50%);border:2px solid rgba(240,180,76,.85);border-radius:50%;background:radial-gradient(circle at 35% 35%,#3c4456,#1b202b);box-shadow:0 4px 14px rgba(0,0,0,.55);pointer-events:none;transition:box-shadow 90ms ease}' +
+      '.grstick.is-moving .grstick-knob{box-shadow:0 0 16px rgba(240,180,76,.55),0 4px 14px rgba(0,0,0,.55)}' +
+      '.grdpad{left:max(18px,env(safe-area-inset-left,0px));' + bot(174) + 'width:clamp(94px,24vw,112px);height:clamp(94px,24vw,112px);border-radius:16px;background:rgba(19,22,28,.82);border-color:rgba(232,236,242,.2)}' +
+      '#grc[data-move-mode="dpad"] .grdpad{' + bot(20) + 'width:clamp(118px,34vw,142px);height:clamp(118px,34vw,142px);border-radius:50%}' +
+      '#grc[data-move-mode="dpad"] .grstick{display:none!important}' +
+      '#grc[data-move-mode="joystick"] .grdpad{display:none!important}' +
+      '.grdpad-cross{position:relative;width:82%;height:82%;pointer-events:none}' +
+      '.grdpad-arm{position:absolute;display:grid;place-items:center;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);color:#b2bccb;font-size:11px;transition:background-color 70ms ease,color 70ms ease}' +
+      '.grdpad-arm.on{background:rgba(240,180,76,.9);color:#13161c;border-color:#ffe3a8}' +
+      '.grdpad-arm[data-dir="up"]{left:33%;top:0;width:34%;height:34%}' +
+      '.grdpad-arm[data-dir="down"]{left:33%;bottom:0;width:34%;height:34%}' +
+      '.grdpad-arm[data-dir="left"]{left:0;top:33%;width:34%;height:34%}' +
+      '.grdpad-arm[data-dir="right"]{right:0;top:33%;width:34%;height:34%}' +
+      '.grbutton{width:var(--grc-size);height:var(--grc-size);font-size:14px}' +
+      '.grbutton[data-action="select"]{left:calc(50% - 42px);' + bot(18) + 'width:62px;height:30px;transform:translateX(-50%);border-radius:6px;font-size:10px;letter-spacing:.06em}' +
+      '.grbutton[data-action="start"]{left:calc(50% + 42px);' + bot(18) + 'width:62px;height:30px;transform:translateX(-50%);border-radius:6px;font-size:10px;letter-spacing:.06em}' +
+      '.grbutton[data-action="l1"]{left:max(14px,env(safe-area-inset-left,0px));top:calc(58px + env(safe-area-inset-top,0px));width:54px;height:32px;border-radius:8px;font-size:11px}' +
+      '.grbutton[data-action="r1"]{right:max(14px,env(safe-area-inset-right,0px));top:calc(58px + env(safe-area-inset-top,0px));width:54px;height:32px;border-radius:8px;font-size:11px}' +
+      '.grbutton[data-action="a"]{right:max(14px,env(safe-area-inset-right,0px));' + bot(76) + '}' +
+      '.grbutton[data-action="b"]{right:calc(var(--grc-size) + 22px);' + bot(18) + '}' +
+      '.grbutton[data-action="x"]{right:calc(var(--grc-size) + 22px);' + bot(18 + 60) + '}' +
+      '.grbutton[data-action="y"]{right:calc(var(--grc-size) * 2 + 30px);' + bot(18 + 30) + '}' +
+      '#grp{position:absolute;right:12px;top:calc(58px + env(safe-area-inset-top,0px));width:min(340px,calc(100vw - 24px));max-height:min(76vh,560px);overflow:auto;padding:16px;border:1px solid rgba(232,236,242,.18);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.65);pointer-events:auto;display:none}' +
+      '#grp,#grp *{touch-action:auto}#grp [data-title]{margin:0 0 10px;font-size:14px}#grp label{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:36px;margin:0;border-top:1px solid rgba(232,236,242,.08);font-size:12px}' +
+      '#grp select,#grp button{min-height:32px;padding:0 10px;border:1px solid rgba(232,236,242,.16);border-radius:6px;background:#0e1015;color:#e8ecf2;font:inherit}#grp .gr-actions{display:flex;gap:8px;margin-top:12px}#grp .gr-actions button{flex:1}';
     document.head.appendChild(st);
     var layoutStyle = document.createElement('style');
-    layoutStyle.textContent = '#grc.is-arranging:before{content:"Drag controls to reposition · tap Done when finished";position:fixed;z-index:0;top:calc(64px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:8px 13px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(14,16,21,.94);color:#e8ecf2;font:600 11px/1.3 system-ui,sans-serif;text-align:center;pointer-events:none}#grc.is-arranging .grb[data-control-key]{outline:2px dashed #f0b44c;outline-offset:3px;cursor:grab}#grc .gr-edit-done{position:fixed;z-index:2;font-size:12px;background:#f0b44c;color:#13161c;border-color:transparent}#grp .gr-arrange{display:flex;width:100%;min-height:38px;align-items:center;justify-content:center;margin:8px 0 0;padding:0 12px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(240,180,76,.14);color:#f0b44c;font:700 12px system-ui,sans-serif}#grp .gr-arrange-hint{margin:6px 0 10px;color:#8a94a6;font:11px/1.5 system-ui,sans-serif}';
+    layoutStyle.textContent = '#grc.is-arranging:before{content:"Drag stick, d-pad, or buttons to reposition · tap Done when finished";position:fixed;z-index:0;top:calc(64px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:8px 13px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(14,16,21,.94);color:#e8ecf2;font:600 11px/1.3 system-ui,sans-serif;text-align:center;pointer-events:none}#grc.is-arranging .grb[data-control-key]{outline:2px dashed #f0b44c;outline-offset:3px;cursor:grab}#grc .gr-edit-done{position:fixed;z-index:2;font-size:12px;background:#f0b44c;color:#13161c;border-color:transparent}#grp .gr-arrange{display:flex;width:100%;min-height:36px;align-items:center;justify-content:center;margin:8px 0 0;padding:0 12px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(240,180,76,.14);color:#f0b44c;font:700 12px system-ui,sans-serif}#grp .gr-arrange-hint{margin:6px 0 10px;color:#8a94a6;font:11px/1.4 system-ui,sans-serif}';
     document.head.appendChild(layoutStyle);
-    var root = document.createElement('div'); root.id = 'grc'; root.setAttribute('role', 'group'); root.setAttribute('aria-label', 'Touch game controls');
+
+    var root = document.createElement('div');
+    root.id = 'grc';
+    root.dataset.moveMode = prefs.movementMode || 'both';
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', 'Touch and Joystick game controls');
     function box(css, txt, tag) { var d = document.createElement(tag || 'div'); d.className = 'grb'; d.style.cssText = css; if (d.tagName === 'BUTTON') d.type = 'button'; if (txt) d.textContent = txt; root.appendChild(d); return d; }
-    var base = box('', '', 'div'); base.className = 'grb grdpad'; base.setAttribute('role', 'group'); base.setAttribute('aria-label', 'Directional pad'); base.tabIndex = 0; base.dataset.controlKey = 'pad'; base.dataset.homeStyle = base.style.cssText; controlElements.pad = base;
-    var knob = document.createElement('div'); knob.className = 'grdpad-knob'; knob.setAttribute('aria-hidden', 'true'); base.appendChild(knob);
-    function mv(ev) { var rect = base.getBoundingClientRect(), cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2, dx = ev.clientX - cx, dy = ev.clientY - cy, radius = rect.width * .48, distance = Math.hypot(dx, dy); if (distance > radius) { dx *= radius / distance; dy *= radius / distance; } knob.style.left = 'calc(50% + ' + (dx * .44) + 'px)'; knob.style.top = 'calc(50% + ' + (dy * .44) + 'px)'; var threshold = radius * .36, actions = []; if (dx < -threshold) actions.push('left'); if (dx > threshold) actions.push('right'); if (dy < -threshold) actions.push('up'); if (dy > threshold) actions.push('down'); setPointerActions(ev.pointerId, actions); }
-    function endPad(ev) { releasePointer(ev.pointerId); knob.style.left = '50%'; knob.style.top = '50%'; }
-    base.addEventListener('pointerdown', function (e) { if (layoutMode) { beginDrag(base, 'pad', e); return; } e.preventDefault(); try { base.setPointerCapture(e.pointerId); } catch (error) {} mv(e); });
-    base.addEventListener('pointermove', function (e) { if (!layoutMode && base.hasPointerCapture(e.pointerId)) mv(e); });
+
+    // 1. Smooth 360° Analog Virtual Joystick
+    var stickEl = box('', '', 'div');
+    stickEl.className = 'grb grstick';
+    stickEl.setAttribute('role', 'slider');
+    stickEl.setAttribute('aria-label', 'Analog joystick');
+    stickEl.tabIndex = 0;
+    stickEl.dataset.controlKey = 'stick';
+    stickEl.dataset.homeStyle = stickEl.style.cssText;
+    controlElements.stick = stickEl;
+    var stickRing = document.createElement('div'); stickRing.className = 'grstick-ring'; stickEl.appendChild(stickRing);
+    var stickKnob = document.createElement('div'); stickKnob.className = 'grstick-knob'; stickEl.appendChild(stickKnob);
+
+    function moveStick(ev) {
+      var rect = stickEl.getBoundingClientRect();
+      var cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      var dx = ev.clientX - cx, dy = ev.clientY - cy;
+      var radius = rect.width * 0.44;
+      var dist = Math.hypot(dx, dy);
+      if (dist > radius) { dx *= radius / dist; dy *= radius / dist; }
+      stickKnob.style.left = 'calc(50% + ' + (dx * 0.56) + 'px)';
+      stickKnob.style.top = 'calc(50% + ' + (dy * 0.56) + 'px)';
+      var nx = dx / radius, ny = dy / radius;
+      var dz = prefs.deadzone || 0.18;
+      var mag = Math.hypot(nx, ny);
+      if (mag < dz) {
+        vAxes[0] = 0; vAxes[1] = 0;
+        stickEl.classList.remove('is-moving');
+        setPointerActions('stick:' + ev.pointerId, []);
+        return;
+      }
+      var scaled = (mag - dz) / (1 - dz);
+      vAxes[0] = Math.max(-1, Math.min(1, (nx / mag) * scaled));
+      vAxes[1] = Math.max(-1, Math.min(1, (ny / mag) * scaled));
+      stickEl.classList.add('is-moving');
+      var actions = [];
+      if (nx < -dz) actions.push('l_left');
+      if (nx > dz) actions.push('l_right');
+      if (ny < -dz) actions.push('l_up');
+      if (ny > dz) actions.push('l_down');
+      setPointerActions('stick:' + ev.pointerId, actions);
+    }
+    function endStick(ev) {
+      stickPointerActive = false;
+      stickEl.classList.remove('is-moving');
+      vAxes[0] = 0; vAxes[1] = 0;
+      stickKnob.style.left = '50%';
+      stickKnob.style.top = '50%';
+      releasePointer('stick:' + ev.pointerId);
+    }
+    stickEl.addEventListener('pointerdown', function (e) {
+      if (layoutMode) { beginDrag(stickEl, 'stick', e); return; }
+      e.preventDefault(); stickPointerActive = true;
+      try { stickEl.setPointerCapture(e.pointerId); } catch (err) {}
+      moveStick(e);
+    });
+    stickEl.addEventListener('pointermove', function (e) { if (!layoutMode && stickEl.hasPointerCapture(e.pointerId)) moveStick(e); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) { stickEl.addEventListener(type, endStick); });
+
+    // 2. Tactile D-Pad Buttons
+    var base = box('', '', 'div');
+    base.className = 'grb grdpad';
+    base.setAttribute('role', 'group');
+    base.setAttribute('aria-label', 'Directional pad');
+    base.tabIndex = 0;
+    base.dataset.controlKey = 'pad';
+    base.dataset.homeStyle = base.style.cssText;
+    controlElements.pad = base;
+    var cross = document.createElement('div'); cross.className = 'grdpad-cross';
+    var arms = {};
+    [['up', '▲'], ['down', '▼'], ['left', '◀'], ['right', '▶']].forEach(function (pair) {
+      var arm = document.createElement('div'); arm.className = 'grdpad-arm'; arm.dataset.dir = pair[0]; arm.textContent = pair[1];
+      arms[pair[0]] = arm; cross.appendChild(arm);
+    });
+    base.appendChild(cross);
+
+    function mvPad(ev) {
+      var rect = base.getBoundingClientRect(), cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      var dx = ev.clientX - cx, dy = ev.clientY - cy, radius = rect.width * 0.48, threshold = radius * 0.28, actions = [];
+      if (dx < -threshold) actions.push('left');
+      if (dx > threshold) actions.push('right');
+      if (dy < -threshold) actions.push('up');
+      if (dy > threshold) actions.push('down');
+      Object.keys(arms).forEach(function (d) { arms[d].classList.toggle('on', actions.indexOf(d) > -1); });
+      setPointerActions('pad:' + ev.pointerId, actions);
+    }
+    function endPad(ev) {
+      Object.keys(arms).forEach(function (d) { arms[d].classList.remove('on'); });
+      releasePointer('pad:' + ev.pointerId);
+    }
+    base.addEventListener('pointerdown', function (e) { if (layoutMode) { beginDrag(base, 'pad', e); return; } e.preventDefault(); try { base.setPointerCapture(e.pointerId); } catch (err) {} mvPad(e); });
+    base.addEventListener('pointermove', function (e) { if (!layoutMode && base.hasPointerCapture(e.pointerId)) mvPad(e); });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) { base.addEventListener(type, endPad); });
-    var keyActions = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
-    base.addEventListener('keydown', function (e) { if (layoutMode) { var delta = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (delta) { e.preventDefault(); nudgeControl('pad', delta[0], delta[1]); } return; } var action = keyActions[e.key]; if (action) { e.preventDefault(); if (!e.repeat) press(action); } });
-    base.addEventListener('keyup', function (e) { if (layoutMode) return; var action = keyActions[e.key]; if (action) { e.preventDefault(); release(action); } });
+
+    // 3. Action, Shoulder & System Buttons
     function btn(action, label, css) {
-      var button = box(css, label, 'button'); button.classList.add('grbutton'); button.dataset.action = action; button.dataset.controlKey = action; button.dataset.homeStyle = button.style.cssText; controlElements[action] = button; button.setAttribute('aria-label', label === 'START' ? 'Start' : label + ' button');
-      button.addEventListener('pointerdown', function (e) { if (layoutMode) { beginDrag(button, action, e); return; } e.preventDefault(); try { button.setPointerCapture(e.pointerId); } catch (error) {} button.classList.add('on'); setPointerActions(e.pointerId, [action]); });
-      var finish = function (e) { button.classList.remove('on'); releasePointer(e.pointerId); };
+      var button = box(css || '', label, 'button');
+      button.classList.add('grbutton');
+      button.dataset.action = action;
+      button.dataset.controlKey = action;
+      button.dataset.homeStyle = button.style.cssText;
+      controlElements[action] = button;
+      button.setAttribute('aria-label', label + ' button');
+      button.addEventListener('pointerdown', function (e) {
+        if (layoutMode) { beginDrag(button, action, e); return; }
+        e.preventDefault();
+        try { button.setPointerCapture(e.pointerId); } catch (err) {}
+        button.classList.add('on');
+        setPointerActions('btn:' + action + ':' + e.pointerId, [action]);
+      });
+      var finish = function (e) { button.classList.remove('on'); releasePointer('btn:' + action + ':' + e.pointerId); };
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) { button.addEventListener(type, finish); });
-      button.addEventListener('keydown', function (e) { if (layoutMode) { var delta = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (delta) { e.preventDefault(); nudgeControl(action, delta[0], delta[1]); } return; } if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); press(action); } });
-      button.addEventListener('keyup', function (e) { if (layoutMode) return; if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); release(action); } });
+      button.addEventListener('keydown', function (e) {
+        if (layoutMode) { var delta = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (delta) { e.preventDefault(); nudgeControl(action, delta[0], delta[1]); } return; }
+        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); press(action); }
+      });
+      button.addEventListener('keyup', function (e) { if (!layoutMode && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); release(action); } });
       button.addEventListener('blur', function () { release(action); });
     }
-    btn('a', 'A', 'right:max(14px,env(safe-area-inset-right,0px));' + bot(80));
-    btn('b', 'B', 'right:calc(var(--grc-size) + 24px);' + bot(18));
-    btn('x', 'X', 'right:calc(var(--grc-size) + 24px);' + bot(18 + 62));
-    btn('y', 'Y', 'right:calc(var(--grc-size) * 2 + 34px);' + bot(18 + 31));
+    btn('a', 'A', '');
+    btn('b', 'B', '');
+    btn('x', 'X', '');
+    btn('y', 'Y', '');
+    btn('l1', 'L1', '');
+    btn('r1', 'R1', '');
+    btn('select', 'SEL', '');
     btn('start', 'START', '');
-    var pn = document.createElement('section'); pn.id = 'grp'; pn.setAttribute('role', 'dialog'); pn.setAttribute('aria-labelledby', 'gr-title'); pn.setAttribute('aria-modal', 'false'); root.appendChild(pn);
+
+    // 4. In-Game Quick Settings Popover
+    var pn = document.createElement('section');
+    pn.id = 'grp';
+    pn.setAttribute('role', 'dialog');
+    pn.setAttribute('aria-labelledby', 'gr-title');
+    pn.setAttribute('aria-modal', 'false');
+    root.appendChild(pn);
     function closeSettings() { pn.style.display = 'none'; gear.focus(); }
     function build() {
-      pn.replaceChildren(); var heading = document.createElement('h2'); heading.id = 'gr-title'; heading.dataset.title = 'true'; heading.textContent = 'Touch controls'; pn.appendChild(heading);
-      var arrange = document.createElement('button'); arrange.type = 'button'; arrange.className = 'gr-arrange'; arrange.dataset.arrange = 'true'; arrange.setAttribute('aria-pressed', String(layoutMode)); arrange.textContent = layoutMode ? 'Done arranging' : 'Arrange controls'; arrange.addEventListener('click', function () { if (layoutMode) { setLayoutMode(false); build(); pn.style.display = 'block'; pn.querySelector('[data-arrange]')?.focus(); } else setLayoutMode(true); }); pn.appendChild(arrange);
-      var hint = document.createElement('p'); hint.className = 'gr-arrange-hint'; hint.setAttribute('aria-live', 'polite'); hint.textContent = 'Drag controls into place; layout is saved per game.'; pn.appendChild(hint);
-      ACT.forEach(function (pair) { var label = document.createElement('label'), caption = document.createElement('span'), select = document.createElement('select'); caption.textContent = pair[1]; select.setAttribute('aria-label', pair[1] + ' keyboard key'); NAMES.forEach(function (key) { var option = document.createElement('option'); option.value = key; option.textContent = key; if (map[pair[0]] === key) option.selected = true; select.appendChild(option); }); select.addEventListener('change', function () { release(pair[0]); map[pair[0]] = select.value; save(); }); label.append(caption, select); pn.appendChild(label); });
-      var actions = document.createElement('div'); actions.className = 'gr-actions'; var reset = document.createElement('button'), resetLayout = document.createElement('button'), close = document.createElement('button'); reset.type = resetLayout.type = close.type = 'button'; reset.textContent = 'Reset keys'; resetLayout.textContent = 'Reset layout'; close.textContent = 'Close'; reset.addEventListener('click', function () { releaseAll(); for (var action in DEF) map[action] = DEF[action]; save(); build(); }); resetLayout.addEventListener('click', function () { layout = {}; applyLayout(); persistLayout(); }); close.addEventListener('click', closeSettings); actions.append(reset, resetLayout, close); pn.appendChild(actions);
+      pn.replaceChildren();
+      var heading = document.createElement('h2'); heading.id = 'gr-title'; heading.dataset.title = 'true'; heading.textContent = 'Joystick & Touch Controls';
+      pn.appendChild(heading);
+
+      var modeLabel = document.createElement('label');
+      var modeCap = document.createElement('span'); modeCap.textContent = 'Movement Mode';
+      var modeSel = document.createElement('select');
+      [['both', 'Joystick + D-Pad (Default)'], ['joystick', 'Joystick Only'], ['dpad', 'D-Pad Only']].forEach(function (opt) {
+        var o = document.createElement('option'); o.value = opt[0]; o.textContent = opt[1];
+        if (prefs.movementMode === opt[0]) o.selected = true;
+        modeSel.appendChild(o);
+      });
+      modeSel.addEventListener('change', function () {
+        prefs.movementMode = modeSel.value;
+        root.dataset.moveMode = prefs.movementMode;
+        savePrefsToHost();
+      });
+      modeLabel.append(modeCap, modeSel);
+      pn.appendChild(modeLabel);
+
+      var arrange = document.createElement('button');
+      arrange.type = 'button'; arrange.className = 'gr-arrange'; arrange.dataset.arrange = 'true';
+      arrange.setAttribute('aria-pressed', String(layoutMode));
+      arrange.textContent = layoutMode ? 'Done arranging' : 'Arrange Stick & Buttons';
+      arrange.addEventListener('click', function () {
+        if (layoutMode) { setLayoutMode(false); build(); pn.style.display = 'block'; }
+        else setLayoutMode(true);
+      });
+      pn.appendChild(arrange);
+
+      var hint = document.createElement('p'); hint.className = 'gr-arrange-hint';
+      hint.textContent = 'Drag joystick, d-pad, or buttons into place; saved per game.';
+      pn.appendChild(hint);
+
+      var QUICK_ACTIONS = [['l_up', 'Stick ↑'], ['l_down', 'Stick ↓'], ['l_left', 'Stick ←'], ['l_right', 'Stick →'], ['up', 'D-Pad ↑'], ['down', 'D-Pad ↓'], ['left', 'D-Pad ←'], ['right', 'D-Pad →'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['l1', 'L1'], ['r1', 'R1'], ['select', 'Select'], ['start', 'Start']];
+      var keyList = Object.keys(SPECS);
+      if (!keyList.length) keyList = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'W', 'A', 'S', 'D', 'Space', 'Enter', 'ShiftLeft', 'X', 'C', 'V', 'Q', 'E'];
+      QUICK_ACTIONS.forEach(function (pair) {
+        var label = document.createElement('label'), caption = document.createElement('span'), select = document.createElement('select');
+        caption.textContent = pair[1];
+        select.setAttribute('aria-label', pair[1] + ' key');
+        keyList.forEach(function (kName) {
+          var option = document.createElement('option'); option.value = kName;
+          option.textContent = (SPECS[kName] && SPECS[kName].label) || kName;
+          if (map[pair[0]] && map[pair[0]].key === kName) option.selected = true;
+          select.appendChild(option);
+        });
+        select.addEventListener('change', function () {
+          release(pair[0]);
+          if (!map[pair[0]]) map[pair[0]] = { key: '', alt: '', pad: '' };
+          map[pair[0]].key = select.value;
+          save();
+        });
+        label.append(caption, select); pn.appendChild(label);
+      });
+
+      var actions = document.createElement('div'); actions.className = 'gr-actions';
+      var reset = document.createElement('button'), resetLayout = document.createElement('button'), close = document.createElement('button');
+      reset.type = resetLayout.type = close.type = 'button';
+      reset.textContent = 'Defaults'; resetLayout.textContent = 'Reset layout'; close.textContent = 'Close';
+      reset.addEventListener('click', function () { releaseAll(); map = cloneFullMap(DEF_FULL); save(); build(); });
+      resetLayout.addEventListener('click', function () { layout = {}; applyLayout(); persistLayout(); });
+      close.addEventListener('click', closeSettings);
+      actions.append(reset, resetLayout, close); pn.appendChild(actions);
     }
-    var gear = box('right:12px;top:calc(12px + env(safe-area-inset-top,0px));width:40px;height:40px;opacity:.9', 'Pad', 'button'); gear.classList.add('grbutton'); gear.style.borderRadius = '8px'; gear.style.fontSize = '11px'; gear.setAttribute('aria-label', 'Touch control settings');
-    gear.addEventListener('click', function () { build(); pn.style.display = 'block'; pn.querySelector('[data-arrange]')?.focus(); });
-    doneButton = box('left:50%;top:calc(12px + env(safe-area-inset-top,0px));width:auto;height:38px;padding:0 16px;display:none;transform:translateX(-50%);border-radius:6px', 'Done arranging', 'button'); doneButton.classList.add('gr-edit-done'); doneButton.setAttribute('aria-label', 'Finish arranging touch controls'); doneButton.addEventListener('click', function () { setLayoutMode(false); gear.focus(); });
+
+    var gear = box('right:12px;top:calc(12px + env(safe-area-inset-top,0px));width:44px;height:36px;opacity:.92', 'Pad', 'button');
+    gear.classList.add('grbutton'); gear.style.borderRadius = '8px'; gear.style.fontSize = '11px';
+    gear.setAttribute('aria-label', 'Touch and joystick settings');
+    gear.addEventListener('click', function () { build(); pn.style.display = pn.style.display === 'block' ? 'none' : 'block'; });
+
+    doneButton = box('left:50%;top:calc(12px + env(safe-area-inset-top,0px));width:auto;height:38px;padding:0 16px;display:none;transform:translateX(-50%);border-radius:6px', 'Done arranging', 'button');
+    doneButton.classList.add('gr-edit-done');
+    doneButton.addEventListener('click', function () { setLayoutMode(false); gear.focus(); });
+
     applyLayout(); document.body.appendChild(root);
-    function vis(visible) { root.style.display = visible ? 'block' : 'none'; root.setAttribute('aria-hidden', String(!visible)); if (!visible) { releaseAll(); setLayoutMode(false); knob.style.left = '50%'; knob.style.top = '50%'; if (pn) pn.style.display = 'none'; } }
-    root.__grToggle = function () { vis(root.style.display === 'none'); }; root.__grShow = function () { vis(true); }; root.__grHide = function () { vis(false); };
+    function vis(visible) {
+      root.style.display = visible ? 'block' : 'none';
+      root.setAttribute('aria-hidden', String(!visible));
+      if (!visible) { releaseAll(); setLayoutMode(false); stickKnob.style.left = '50%'; stickKnob.style.top = '50%'; if (pn) pn.style.display = 'none'; }
+    }
+    root.__grToggle = function () { vis(root.style.display === 'none'); };
+    root.__grShow = function () { vis(true); };
+    root.__grHide = function () { vis(false); };
+    root.__grSetMode = function (m) { prefs.movementMode = m || 'both'; root.dataset.moveMode = prefs.movementMode; };
     vis(true);
-    window.addEventListener('blur', releaseAll); document.addEventListener('visibilitychange', function () { if (document.hidden) releaseAll(); }); window.addEventListener('pagehide', releaseAll);
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) releaseAll(); });
+    window.addEventListener('pagehide', releaseAll);
     root.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
+
   addEventListener('message', function (e) {
     if (e.source !== parent) return;
+    if (e.data && e.data.type === 'rt-controls-update') {
+      if (e.data.fullMap) map = cloneFullMap(e.data.fullMap);
+      if (e.data.prefs) {
+        prefs = Object.assign(prefs, e.data.prefs);
+        var r = document.getElementById('grc');
+        if (r && r.__grSetMode) r.__grSetMode(prefs.movementMode);
+      }
+      return;
+    }
     if (e.data !== 'gr-toggle' && e.data !== 'gr-show' && e.data !== 'gr-hide') return;
     if (!window.__grc) { createControls(); if (e.data === 'gr-hide') document.getElementById('grc')?.__grHide?.(); return; }
     var root = document.getElementById('grc');
@@ -937,9 +1470,13 @@ const PLAYER_LOG_FN = function () {
 
 const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default') => {
   const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')()</script>';
-  const configuredMap = { ...(controlMappings.default || {}), ...(controlMappings[fallbackScope] || {}), ...(controlMappings[controlScope] || {}) };
+  const CM = window.__retrotitlesControls;
+  const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
+  const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 };
+  const specsTable = CM ? CM.buildKeyboardLookupForSpecs() : {};
+  const defFull = CM ? CM.PRESETS.default.bindings : {};
   const configuredLayout = Object.prototype.hasOwnProperty.call(controlLayouts, controlScope) ? { ...(controlLayouts[controlScope] || {}) } : { ...(controlLayouts.default || {}), ...(controlLayouts[fallbackScope] || {}) };
-  const controls = includeControls ? '<script>(' + CTRL_FN.toString() + ')(' + JSON.stringify(controlScope) + ',' + JSON.stringify(fallbackScope) + ',' + JSON.stringify(configuredMap) + ',' + JSON.stringify(configuredLayout) + ')</script>' : '';
+  const controls = includeControls ? '<script>(' + CTRL_FN.toString() + ')(' + JSON.stringify(controlScope) + ',' + JSON.stringify(fallbackScope) + ',' + JSON.stringify(resolvedMap) + ',' + JSON.stringify(configuredLayout) + ',' + JSON.stringify(inputPrefs) + ',' + JSON.stringify(specsTable) + ',' + JSON.stringify(defFull) + ')</script>' : '';
   let page = h, head = /<head[^>]*>/i.exec(page);
   if (head) page = page.slice(0, head.index + head[0].length) + diagnostics + page.slice(head.index + head[0].length);
   else page = diagnostics + page;
@@ -1083,36 +1620,72 @@ $('spotlight-setup-btn')?.addEventListener('click', () => activateTab('setup'));
 $('play-empty-browse')?.addEventListener('click', () => activateTab('library'));
 $('play-empty-file')?.addEventListener('click', () => $('f')?.click());
 
-/* ==================== CONTROLS & LIVE SVG GAMEPAD VISUALIZER ==================== */
-const controlActions = [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['start', 'Start']];
-const controlKeyNames = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'W', 'A', 'S', 'D', 'I', 'J', 'K', 'L', 'U', 'Space', 'Enter', 'Shift', 'Control', 'Escape', 'Tab', 'Z', 'X', 'C', 'V', 'E', 'Q', 'F', 'R', '1', '2', '3', '4'];
-const defaultControlMapping = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', a: 'Space', b: 'Z', x: 'X', y: 'C', start: 'Enter' };
-const keyboardProfiles = {
-  arrows: { ...defaultControlMapping },
-  wasd: { up: 'W', down: 'S', left: 'A', right: 'D', a: 'K', b: 'J', x: 'U', y: 'I', start: 'Enter' },
-  ijkl: { up: 'I', down: 'K', left: 'J', right: 'L', a: 'Z', b: 'X', x: 'A', y: 'S', start: 'Enter' }
-};
-
+/* ==================== FULL CONTROLS STUDIO & LIVE INTERACTIVE SVG ==================== */
+const CM = window.__retrotitlesControls;
+const controlActions = CM ? CM.ACTIONS.map(a => [a.id, a.label]) : [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['start', 'Start']];
+const controlKeyNames = CM ? CM.KEY_OPTIONS : ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'W', 'A', 'S', 'D', 'Space', 'Enter'];
 let controlMappings = readStoredObject('retrotitles-control-mappings', {});
 let controlLayouts = readStoredObject('retrotitles-touch-layouts', {});
 if (!controlMappings.default) {
   const legacyMapping = readStoredObject('gr-keys', null);
   if (legacyMapping) { controlMappings.default = legacyMapping; writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings)); }
 }
-let controlsSystem = 'default', controlsRecord = null;
+let controlsSystem = 'default', controlsRecord = null, controlsPlayer = 0, controlsCategory = 'all';
 let touchControlsEnabled = readStoredValue('retrotitles-touch-controls', 'true') !== 'false';
+let inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 };
+let livePressedKeys = new Set();
 
-function normalizeCapturedKey(event) {
-  if (event.key === ' ') return 'Space';
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Shift', 'Control', 'Escape', 'Tab'].includes(event.key)) return event.key;
-  const upper = String(event.key || '').toUpperCase();
-  return controlKeyNames.includes(upper) ? upper : '';
+function controlScope() { return controlsRecord ? 'game:' + controlsRecord.id : controlsSystem; }
+function fullControlScopeKey() { return CM ? CM.scopeStorageKey(controlScope(), controlsPlayer) : controlScope(); }
+
+function broadcastLiveControls() {
+  const win = $('fr')?.contentWindow;
+  if (!win || $('stage').style.display === 'none') return;
+  const sys = activeRom?.system || (controlsRecord?.system || 'default');
+  const fullMap = CM ? CM.resolvePlayerMapping(controlMappings, activeControlScope, sys, 0) : {};
+  const payload = {
+    type: 'rt-controls-update',
+    prefs: inputPrefs,
+    fullMap,
+    ejsControls: CM ? CM.buildEjsDefaultControls(controlMappings, activeControlScope, sys) : null,
+    ejsBridge: CM ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, sys, inputPrefs) : null
+  };
+  try { win.postMessage(payload, '*'); } catch (e) {}
+}
+
+function syncMovementModeUI() {
+  document.querySelectorAll('[data-movement-mode]').forEach(btn => {
+    const active = btn.dataset.movementMode === inputPrefs.movementMode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  if ($('controls-mirror-stick')) $('controls-mirror-stick').checked = Boolean(inputPrefs.mirrorStickAndDpad);
+  if ($('controls-bridge-input')) $('controls-bridge-input').checked = Boolean(inputPrefs.bridgePhysicalInput);
+  if ($('controls-virtual-gamepad')) $('controls-virtual-gamepad').checked = Boolean(inputPrefs.joystickAsAnalogGamepad);
+  const dzPct = Math.round((inputPrefs.deadzone || 0.18) * 100);
+  if ($('controls-deadzone')) $('controls-deadzone').value = String(dzPct);
+  if ($('controls-deadzone-val')) $('controls-deadzone-val').textContent = dzPct + '%';
+  if ($('touch-preview-box')) $('touch-preview-box').dataset.mode = inputPrefs.movementMode;
+  if ($('game-movement-mode')) $('game-movement-mode').value = inputPrefs.movementMode;
+  const summary = $('touch-mode-summary');
+  if (summary) {
+    summary.textContent = inputPrefs.movementMode === 'joystick'
+      ? 'Joystick Only active: smooth 360° analog thumbstick handles movement (no directional cross buttons).'
+      : inputPrefs.movementMode === 'dpad'
+        ? 'D-Pad Only active: crisp directional buttons handle movement.'
+        : 'Both Analog Joystick and D-Pad are active by default. Drag elements in Arrange Mode during play; layouts save per game.';
+  }
 }
 
 function highlightSvgAction(action, active) {
   document.querySelectorAll('#hub-gamepad-svg [data-pad-action="' + action + '"]').forEach(el => {
     el.classList.toggle('is-active', active);
   });
+  if (action && action.startsWith('l_')) {
+    document.querySelector('[data-pad-stick="left"]')?.classList.toggle('is-active', active);
+  } else if (action && action.startsWith('r_')) {
+    document.querySelector('[data-pad-stick="right"]')?.classList.toggle('is-active', active);
+  }
 }
 
 function startGamepadVisualizer() {
@@ -1121,40 +1694,74 @@ function startGamepadVisualizer() {
     const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
     const pill = $('gamepad-live-pill');
     const pad = pads[0];
-    if (pill) pill.textContent = pad ? (pad.id.slice(0, 26) + (pad.buttons.some(b => b.pressed) ? ' · INPUT' : ' · READY')) : 'Waiting for input';
+    const resolved = CM ? CM.resolvePlayerMapping(controlMappings, controlScope(), controlsSystem === 'default' ? '' : controlsSystem, controlsPlayer) : {};
+
+    // Check which actions are currently triggered by physical keyboard keys
+    const keyActiveActions = new Set();
+    if (CM && $('tab-controls')?.getAttribute('aria-selected') === 'true') {
+      for (const action of CM.ACTIONS) {
+        const b = resolved[action.id];
+        if (!b) continue;
+        [b.key, b.alt].forEach(kName => {
+          if (!kName) return;
+          const s = CM.keySpec(kName);
+          if (s.code && livePressedKeys.has(s.code)) keyActiveActions.add(action.id);
+        });
+      }
+    }
+
+    if (pill) {
+      pill.textContent = pad
+        ? (pad.id.slice(0, 24) + (pad.buttons.some(b => b.pressed) ? ' · INPUT' : ' · READY'))
+        : (keyActiveActions.size ? 'KEYBOARD · ACTIVE' : 'Waiting for input');
+    }
 
     document.querySelectorAll('#hub-gamepad-svg [data-pad-btn]').forEach(el => {
       const idx = el.dataset.padBtn;
-      if (pad && /^\d+$/.test(idx)) {
-        const pressed = Boolean(pad.buttons[Number(idx)]?.pressed);
-        el.classList.toggle('is-active', pressed);
-      } else if (pad && (idx === 'l1' || idx === 'r1')) {
-        const btnIndex = idx === 'l1' ? 4 : 5;
-        el.classList.toggle('is-active', Boolean(pad.buttons[btnIndex]?.pressed));
-      } else {
-        el.classList.remove('is-active');
-      }
+      const act = el.dataset.padAction;
+      let pressed = act ? keyActiveActions.has(act) : false;
+      if (pad && /^\d+$/.test(idx)) pressed = pressed || Boolean(pad.buttons[Number(idx)]?.pressed);
+      else if (pad && idx === 'l1') pressed = pressed || Boolean(pad.buttons[4]?.pressed);
+      else if (pad && idx === 'r1') pressed = pressed || Boolean(pad.buttons[5]?.pressed);
+      el.classList.toggle('is-active', pressed);
     });
 
     const leftStick = $('pad-stick-left');
     const rightStick = $('pad-stick-right');
+    const dz = inputPrefs.deadzone || 0.18;
     if (leftStick) {
-      const ax0 = pad ? (Math.abs(pad.axes[0] || 0) > 0.08 ? pad.axes[0] : 0) : 0;
-      const ax1 = pad ? (Math.abs(pad.axes[1] || 0) > 0.08 ? pad.axes[1] : 0) : 0;
+      let ax0 = pad && Math.abs(pad.axes[0] || 0) > dz ? pad.axes[0] : 0;
+      let ax1 = pad && Math.abs(pad.axes[1] || 0) > dz ? pad.axes[1] : 0;
+      if (keyActiveActions.has('l_left')) ax0 -= 1;
+      if (keyActiveActions.has('l_right')) ax0 += 1;
+      if (keyActiveActions.has('l_up')) ax1 -= 1;
+      if (keyActiveActions.has('l_down')) ax1 += 1;
+      ax0 = Math.max(-1, Math.min(1, ax0)); ax1 = Math.max(-1, Math.min(1, ax1));
       leftStick.setAttribute('cx', String(158 + ax0 * 10));
-      leftStick.setAttribute('cy', String(144 + ax1 * 10));
+      leftStick.setAttribute('cy', String(146 + ax1 * 10));
+      document.querySelector('[data-pad-stick="left"]')?.classList.toggle('is-active', Math.abs(ax0) > 0 || Math.abs(ax1) > 0 || keyActiveActions.has('l3'));
     }
     if (rightStick) {
-      const ax2 = pad ? (Math.abs(pad.axes[2] || 0) > 0.08 ? pad.axes[2] : 0) : 0;
-      const ax3 = pad ? (Math.abs(pad.axes[3] || 0) > 0.08 ? pad.axes[3] : 0) : 0;
+      let ax2 = pad && Math.abs(pad.axes[2] || 0) > dz ? pad.axes[2] : 0;
+      let ax3 = pad && Math.abs(pad.axes[3] || 0) > dz ? pad.axes[3] : 0;
+      if (keyActiveActions.has('r_left')) ax2 -= 1;
+      if (keyActiveActions.has('r_right')) ax2 += 1;
+      if (keyActiveActions.has('r_up')) ax3 -= 1;
+      if (keyActiveActions.has('r_down')) ax3 += 1;
+      ax2 = Math.max(-1, Math.min(1, ax2)); ax3 = Math.max(-1, Math.min(1, ax3));
       rightStick.setAttribute('cx', String(262 + ax2 * 10));
-      rightStick.setAttribute('cy', String(144 + ax3 * 10));
+      rightStick.setAttribute('cy', String(146 + ax3 * 10));
+      document.querySelector('[data-pad-stick="right"]')?.classList.toggle('is-active', Math.abs(ax2) > 0 || Math.abs(ax3) > 0 || keyActiveActions.has('r3'));
     }
 
     gamepadLoopId = requestAnimationFrame(loop);
   };
   gamepadLoopId = requestAnimationFrame(loop);
 }
+
+window.addEventListener('keydown', e => { livePressedKeys.add(e.code); }, true);
+window.addEventListener('keyup', e => { livePressedKeys.delete(e.code); }, true);
+window.addEventListener('blur', () => { livePressedKeys.clear(); });
 
 function stopGamepadVisualizer() {
   if (gamepadLoopId) cancelAnimationFrame(gamepadLoopId);
@@ -1181,119 +1788,362 @@ function setTouchControlsPreference(enabled, applyToCurrent = true) {
   } else syncGameSettings();
 }
 
-function controlScope() { return controlsRecord ? 'game:' + controlsRecord.id : controlsSystem; }
-
 function renderControllerStatus() {
   const status = $('controller-status'), gamepads = $('gamepad-mapping-list');
   try {
     const connected = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
     status.textContent = connected.length
-      ? connected.map(g => g.id || 'Connected controller').join(', ') + ' active'
-      : 'Connect a USB or Bluetooth controller and press any button to inspect live inputs.';
-    gamepads.textContent = controlsSystem === 'default'
-      ? 'Browser titles use your controller natively or via mapped keys.'
-      : 'For ' + $('controls-system').selectedOptions[0].textContent + ', EmulatorJS applies its native gamepad config.';
+      ? connected.map(g => g.id || 'Connected controller').join(', ') + ' connected. Press buttons or sticks to test.'
+      : 'Connect a USB/Bluetooth controller or press mapped keyboard keys to test live inputs. Click any SVG control to bind.';
+    const modeLabel = inputPrefs.movementMode === 'joystick' ? 'Joystick Only' : inputPrefs.movementMode === 'dpad' ? 'D-Pad Only' : 'Joystick + D-Pad (Default)';
+    gamepads.textContent = 'Movement: ' + modeLabel + (inputPrefs.mirrorStickAndDpad ? ' · Mirror Stick ↔ D-Pad ON' : '') + ' · Active Port: Player ' + (controlsPlayer + 1);
   } catch (error) {
     status.textContent = 'Controller status unavailable: ' + error.message;
   }
 }
 
+function captureGamepadInput(onCapture, onCancel) {
+  const standardPadBtns = {
+    0: 'BUTTON_1', 1: 'BUTTON_2', 2: 'BUTTON_3', 3: 'BUTTON_4',
+    4: 'LEFT_TOP_SHOULDER', 5: 'RIGHT_TOP_SHOULDER',
+    6: 'LEFT_BOTTOM_SHOULDER', 7: 'RIGHT_BOTTOM_SHOULDER',
+    8: 'SELECT', 9: 'START', 10: 'LEFT_STICK', 11: 'RIGHT_STICK',
+    12: 'DPAD_UP', 13: 'DPAD_DOWN', 14: 'DPAD_LEFT', 15: 'DPAD_RIGHT'
+  };
+  const axisMap = [
+    ['LEFT_STICK_X:-1', 'LEFT_STICK_X:+1'],
+    ['LEFT_STICK_Y:-1', 'LEFT_STICK_Y:+1'],
+    ['RIGHT_STICK_X:-1', 'RIGHT_STICK_X:+1'],
+    ['RIGHT_STICK_Y:-1', 'RIGHT_STICK_Y:+1']
+  ];
+  let raf = 0;
+  const cleanup = () => {
+    cancelAnimationFrame(raf);
+    window.removeEventListener('keydown', onEsc, true);
+  };
+  const onEsc = ev => {
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cleanup(); onCancel(); }
+  };
+  window.addEventListener('keydown', onEsc, true);
+  const startAt = performance.now();
+  const poll = () => {
+    if (performance.now() - startAt > 8000) { cleanup(); onCancel(); return; }
+    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+    const pad = pads[controlsPlayer] || pads[0];
+    if (pad) {
+      for (let i = 0; i < pad.buttons.length; i++) {
+        if (pad.buttons[i]?.pressed) {
+          cleanup();
+          onCapture(standardPadBtns[i] || String(i));
+          return;
+        }
+      }
+      for (let a = 0; a < Math.min(4, pad.axes.length); a++) {
+        const v = pad.axes[a];
+        if (v < -0.65) { cleanup(); onCapture(axisMap[a][0]); return; }
+        if (v > 0.65) { cleanup(); onCapture(axisMap[a][1]); return; }
+      }
+    }
+    raf = requestAnimationFrame(poll);
+  };
+  raf = requestAnimationFrame(poll);
+}
+
 function renderKeyboardMappings() {
-  const systemSelect = $('controls-system'), profileSelect = $('controls-profile'), scope = controlScope(), systemMap = controlMappings[controlsSystem] || {}, gameMap = controlsRecord ? controlMappings[scope] || {} : {}, mappings = { ...(controlMappings.default || {}), ...systemMap, ...gameMap }, container = $('keyboard-mapping-list');
-  systemSelect.value = controlsSystem; systemSelect.disabled = Boolean(controlsRecord);
+  if (!CM) return;
+  const systemSelect = $('controls-system'), profileSelect = $('controls-profile'), playerSelect = $('controls-player');
+  const scope = controlScope(), storageScope = fullControlScopeKey();
+  const resolved = CM.resolvePlayerMapping(controlMappings, scope, controlsSystem === 'default' ? '' : controlsSystem, controlsPlayer);
+  const container = $('keyboard-mapping-list');
+
+  if (systemSelect) { systemSelect.value = controlsSystem; systemSelect.disabled = Boolean(controlsRecord); }
+  if (playerSelect) playerSelect.value = String(controlsPlayer);
   $('controls-scope-note').textContent = controlsRecord
-    ? 'Per-game overrides for ' + (controlsRecord.name || controlsRecord.path) + '.'
-    : 'Click a key badge to press any key, or pick from the dropdown.';
-  const matchingProfile = Object.entries(keyboardProfiles).find(([, profile]) => controlActions.every(([action]) => (mappings[action] || defaultControlMapping[action]) === profile[action]));
-  profileSelect.value = matchingProfile?.[0] || 'custom';
-  profileSelect.disabled = Boolean(controlsRecord?.system);
-  $('controls-reset').disabled = Boolean(controlsRecord?.system);
+    ? 'Per-game profile for ' + (controlsRecord.name || controlsRecord.path) + ' (Player ' + (controlsPlayer + 1) + ').'
+    : 'Player ' + (controlsPlayer + 1) + ' — Click Primary or Alt to capture any key, or Pad to capture a controller button/axis.';
 
-  container.replaceChildren(...controlActions.map(([action, label]) => {
-    const row = document.createElement('div'); row.className = 'lp-mapping-row';
-    row.addEventListener('mouseenter', () => highlightSvgAction(action, true));
-    row.addEventListener('mouseleave', () => highlightSvgAction(action, false));
+  const matchingPreset = Object.entries(CM.PRESETS).find(([, preset]) =>
+    CM.ACTIONS.filter(a => preset.bindings[a.id]).every(a => (resolved[a.id]?.key || '') === (preset.bindings[a.id]?.key || ''))
+  );
+  if (profileSelect) profileSelect.value = matchingPreset && ['default', 'classic', 'action_rpg'].includes(matchingPreset[0]) ? matchingPreset[0] : 'custom';
 
-    const title = document.createElement('span'); title.textContent = label;
-    const controlsWrap = document.createElement('div'); controlsWrap.className = 'hub-mapping-inputs';
+  // Count key conflicts across visible actions
+  const keyUsageCount = {};
+  for (const action of CM.ACTIONS) {
+    const k = resolved[action.id]?.key;
+    if (k) keyUsageCount[k] = (keyUsageCount[k] || 0) + 1;
+  }
 
-    const currentKey = mappings[action] || defaultControlMapping[action];
-    const captureBtn = document.createElement('button');
-    captureBtn.type = 'button';
-    captureBtn.className = 'hub-key-capture';
-    captureBtn.textContent = currentKey;
-    captureBtn.disabled = Boolean(controlsRecord?.system);
-    captureBtn.setAttribute('aria-label', 'Capture key for ' + label);
+  const visibleActions = controlsCategory === 'all' ? CM.ACTIONS : CM.ACTIONS.filter(a => a.category === controlsCategory);
 
-    const select = document.createElement('select');
-    select.setAttribute('aria-label', label + ' keyboard key');
-    controlKeyNames.forEach(key => select.add(new Option(key, key)));
-    select.value = currentKey;
-    select.disabled = Boolean(controlsRecord?.system);
+  container.replaceChildren(...visibleActions.map(action => {
+    const entry = resolved[action.id] || CM.defaultBindingFor(action.id, controlsPlayer);
+    const hasConflict = Boolean(entry.key && keyUsageCount[entry.key] > 1);
+    const row = document.createElement('div');
+    row.className = 'lp-mapping-row' + (hasConflict ? ' has-conflict' : '');
+    row.dataset.actionRow = action.id;
+    row.addEventListener('mouseenter', () => highlightSvgAction(action.id, true));
+    row.addEventListener('mouseleave', () => highlightSvgAction(action.id, false));
 
-    const saveKey = val => {
-      const current = controlMappings[scope] || {};
-      controlMappings[scope] = { ...current, [action]: val };
-      profileSelect.value = 'custom';
-      select.value = val;
-      captureBtn.textContent = val;
+    const labelWrap = document.createElement('div');
+    labelWrap.className = 'hub-map-label';
+    const tag = document.createElement('span');
+    tag.className = 'hub-map-tag';
+    tag.textContent = action.short;
+    const title = document.createElement('span');
+    title.textContent = action.label;
+    labelWrap.append(tag, title);
+
+    const controlsWrap = document.createElement('div');
+    controlsWrap.className = 'hub-mapping-inputs';
+
+    const saveBinding = patch => {
+      const currentScope = controlMappings[storageScope] || {};
+      const nextEntry = { ...entry, ...patch };
+      controlMappings[storageScope] = { ...currentScope, [action.id]: nextEntry };
       if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) {
-        msg('Saved ' + label + ' → ' + val + '.');
+        renderKeyboardMappings();
+        broadcastLiveControls();
+        msg('Updated ' + action.label + ' for Player ' + (controlsPlayer + 1) + '.');
       }
     };
 
-    captureBtn.addEventListener('click', () => {
-      if (captureBtn.classList.contains('is-listening')) return;
-      captureBtn.classList.add('is-listening');
-      captureBtn.textContent = 'Press key…';
-      highlightSvgAction(action, true);
+    // Primary Key Capture
+    const keySpecInfo = CM.keySpec(entry.key);
+    const primaryBtn = document.createElement('button');
+    primaryBtn.type = 'button';
+    primaryBtn.className = 'hub-key-capture' + (!entry.key ? ' is-unbound' : '');
+    primaryBtn.textContent = keySpecInfo.label || 'Unbound';
+    primaryBtn.title = 'Primary key — click and press any key (Esc to cancel)';
+    primaryBtn.dataset.capturePrimary = action.id;
+    primaryBtn.addEventListener('click', () => {
+      if (primaryBtn.classList.contains('is-listening')) return;
+      primaryBtn.classList.add('is-listening');
+      primaryBtn.textContent = 'Press key…';
+      highlightSvgAction(action.id, true);
       const cleanup = () => {
-        captureBtn.classList.remove('is-listening');
-        highlightSvgAction(action, false);
+        primaryBtn.classList.remove('is-listening');
+        highlightSvgAction(action.id, false);
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('blur', onBlur);
       };
-      const onBlur = () => { captureBtn.textContent = select.value; cleanup(); };
+      const onBlur = () => { primaryBtn.textContent = keySpecInfo.label || 'Unbound'; cleanup(); };
       const onKey = ev => {
         ev.preventDefault(); ev.stopPropagation();
-        if (ev.key === 'Escape') { captureBtn.textContent = select.value; cleanup(); return; }
-        const mapped = normalizeCapturedKey(ev);
+        if (ev.key === 'Escape') { primaryBtn.textContent = keySpecInfo.label || 'Unbound'; cleanup(); return; }
+        const mapped = CM.normalizeCapturedKey(ev);
         cleanup();
-        if (mapped) saveKey(mapped);
-        else {
-          captureBtn.textContent = select.value;
-          msg('Unsupported key. Pick from the dropdown list.', false, 'warn');
-        }
+        if (mapped) saveBinding({ key: mapped });
+        else { primaryBtn.textContent = keySpecInfo.label || 'Unbound'; msg('Unrecognized key.', false, 'warn'); }
       };
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('blur', onBlur);
     });
 
-    select.addEventListener('change', () => saveKey(select.value));
-    controlsWrap.append(captureBtn, select);
-    row.append(title, controlsWrap);
+    // Alt Key Capture
+    const altSpecInfo = CM.keySpec(entry.alt);
+    const altBtn = document.createElement('button');
+    altBtn.type = 'button';
+    altBtn.className = 'hub-key-capture is-alt' + (!entry.alt ? ' is-unbound' : '');
+    altBtn.textContent = entry.alt ? 'Alt: ' + altSpecInfo.label : '+ Alt';
+    altBtn.title = 'Secondary / Alt key — click and press any key';
+    altBtn.addEventListener('click', () => {
+      if (altBtn.classList.contains('is-listening')) return;
+      altBtn.classList.add('is-listening');
+      altBtn.textContent = 'Press alt…';
+      const cleanup = () => {
+        altBtn.classList.remove('is-listening');
+        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('blur', onBlur);
+      };
+      const onBlur = () => { altBtn.textContent = entry.alt ? 'Alt: ' + altSpecInfo.label : '+ Alt'; cleanup(); };
+      const onKey = ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        if (ev.key === 'Escape') { altBtn.textContent = entry.alt ? 'Alt: ' + altSpecInfo.label : '+ Alt'; cleanup(); return; }
+        const mapped = CM.normalizeCapturedKey(ev);
+        cleanup();
+        if (mapped) saveBinding({ alt: mapped });
+      };
+      window.addEventListener('keydown', onKey, true);
+      window.addEventListener('blur', onBlur);
+    });
+
+    // Gamepad Capture
+    const padBtn = document.createElement('button');
+    padBtn.type = 'button';
+    padBtn.className = 'hub-key-capture is-pad' + (!entry.pad ? ' is-unbound' : '');
+    padBtn.textContent = entry.pad ? CM.padLabel(entry.pad) : '+ Pad';
+    padBtn.title = 'Gamepad button or stick axis — click and press on controller';
+    padBtn.addEventListener('click', () => {
+      if (padBtn.classList.contains('is-listening')) return;
+      padBtn.classList.add('is-listening');
+      padBtn.textContent = 'Press pad…';
+      captureGamepadInput(
+        val => { padBtn.classList.remove('is-listening'); saveBinding({ pad: val }); },
+        () => { padBtn.classList.remove('is-listening'); padBtn.textContent = entry.pad ? CM.padLabel(entry.pad) : '+ Pad'; }
+      );
+    });
+
+    // Quick Dropdown Fallback for Primary Key
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', action.label + ' key dropdown');
+    CM.KEY_OPTIONS.forEach(k => select.add(new Option(CM.keySpec(k).label || 'Unbound', k)));
+    select.value = CM.KEY_OPTIONS.includes(entry.key) ? entry.key : '';
+    select.addEventListener('change', () => saveBinding({ key: select.value }));
+
+    // Clear / Reset Row buttons
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button'; clearBtn.className = 'hub-key-clear'; clearBtn.textContent = '×'; clearBtn.title = 'Unbind action';
+    clearBtn.addEventListener('click', () => saveBinding({ key: '', alt: '', pad: '' }));
+
+    const rowResetBtn = document.createElement('button');
+    rowResetBtn.type = 'button'; rowResetBtn.className = 'hub-key-row-reset'; rowResetBtn.textContent = '↺'; rowResetBtn.title = 'Reset to default';
+    rowResetBtn.addEventListener('click', () => saveBinding(CM.defaultBindingFor(action.id, controlsPlayer)));
+
+    controlsWrap.append(primaryBtn, altBtn, padBtn, select, clearBtn, rowResetBtn);
+    row.append(labelWrap, controlsWrap);
     return row;
   }));
+  syncMovementModeUI();
   renderControllerStatus();
 }
 
-$('controls-system').add(new Option('Browser titles (default)', 'default'));
+// Clickable SVG buttons & sticks jump directly to capturing that action
+document.querySelectorAll('#hub-gamepad-svg .pad-interactive').forEach(el => {
+  el.addEventListener('click', () => {
+    const actionId = el.dataset.padAction;
+    if (!actionId) return;
+    if (controlsCategory !== 'all') {
+      controlsCategory = 'all';
+      document.querySelectorAll('[data-map-cat]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mapCat === 'all')));
+      renderKeyboardMappings();
+    }
+    const targetBtn = document.querySelector('[data-capture-primary="' + actionId + '"]');
+    if (targetBtn) {
+      targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetBtn.click();
+    }
+  });
+});
+
+document.querySelectorAll('[data-movement-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!CM) return;
+    inputPrefs = CM.savePrefs({ movementMode: btn.dataset.movementMode });
+    syncMovementModeUI();
+    renderControllerStatus();
+    broadcastLiveControls();
+    msg('Movement mode: ' + btn.textContent.trim() + (activeRom ? ' (Restart ROM to rebuild emulator virtual pad).' : '.'));
+  });
+});
+$('controls-mirror-stick')?.addEventListener('change', () => {
+  if (!CM) return;
+  inputPrefs = CM.savePrefs({ mirrorStickAndDpad: $('controls-mirror-stick').checked });
+  renderControllerStatus();
+  broadcastLiveControls();
+});
+$('controls-bridge-input')?.addEventListener('change', () => {
+  if (!CM) return;
+  inputPrefs = CM.savePrefs({ bridgePhysicalInput: $('controls-bridge-input').checked });
+  broadcastLiveControls();
+});
+$('controls-virtual-gamepad')?.addEventListener('change', () => {
+  if (!CM) return;
+  inputPrefs = CM.savePrefs({ joystickAsAnalogGamepad: $('controls-virtual-gamepad').checked });
+  broadcastLiveControls();
+});
+$('controls-deadzone')?.addEventListener('input', () => {
+  if (!CM) return;
+  const val = Number($('controls-deadzone').value) / 100;
+  inputPrefs = CM.savePrefs({ deadzone: val });
+  $('controls-deadzone-val').textContent = Math.round(val * 100) + '%';
+  broadcastLiveControls();
+});
+
+document.querySelectorAll('[data-map-cat]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    controlsCategory = btn.dataset.mapCat || 'all';
+    document.querySelectorAll('[data-map-cat]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    renderKeyboardMappings();
+  });
+});
+
+$('controls-system').add(new Option('Global Default (All Systems & Browser)', 'default'));
 Array.from($('core-select').options).filter(option => option.value).forEach(option => $('controls-system').add(new Option(option.textContent, option.value)));
 $('controls-system').addEventListener('change', () => { controlsSystem = $('controls-system').value || 'default'; controlsRecord = null; renderKeyboardMappings(); });
+$('controls-player')?.addEventListener('change', () => { controlsPlayer = Number($('controls-player').value) || 0; renderKeyboardMappings(); });
+
 $('controls-profile').addEventListener('change', () => {
-  const preset = keyboardProfiles[$('controls-profile').value]; if (!preset) return;
-  const scope = controlScope(); controlMappings[scope] = { ...preset };
-  if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) { renderKeyboardMappings(); msg('Applied ' + $('controls-profile').selectedOptions[0].textContent + ' preset.'); }
+  if (!CM) return;
+  const preset = CM.PRESETS[$('controls-profile').value]; if (!preset) return;
+  const storageScope = fullControlScopeKey();
+  const next = {};
+  CM.ACTIONS.forEach(a => {
+    const p = preset.bindings[a.id];
+    next[a.id] = p ? { key: p.key || '', alt: p.alt || '', pad: p.pad || a.defaultPad } : CM.defaultBindingFor(a.id, controlsPlayer);
+  });
+  controlMappings[storageScope] = next;
+  if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) {
+    renderKeyboardMappings();
+    broadcastLiveControls();
+    msg('Applied ' + $('controls-profile').selectedOptions[0].textContent + ' preset.');
+  }
 });
+
 $('controls-reset').addEventListener('click', () => {
-  const scope = controlScope(); controlMappings[scope] = { ...defaultControlMapping };
-  if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) { renderKeyboardMappings(); msg('Reset keyboard mappings.'); }
+  if (!CM) return;
+  const storageScope = fullControlScopeKey();
+  if (controlsSystem === 'default' && !controlsRecord && controlsPlayer === 0) {
+    delete controlMappings.default;
+  } else {
+    delete controlMappings[storageScope];
+  }
+  if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) {
+    renderKeyboardMappings();
+    broadcastLiveControls();
+    msg('Reset Player ' + (controlsPlayer + 1) + ' bindings to default.');
+  }
 });
+
+$('controls-export-json')?.addEventListener('click', () => {
+  const payload = { version: 2, prefs: inputPrefs, mappings: controlMappings, touchLayouts: controlLayouts };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'retrotitles-keymap.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  msg('Exported keymap profile JSON.');
+});
+$('controls-import-json-btn')?.addEventListener('click', () => $('controls-import-json')?.click());
+$('controls-import-json')?.addEventListener('change', async e => {
+  const file = e.target.files?.[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (parsed.mappings && typeof parsed.mappings === 'object') {
+      controlMappings = parsed.mappings;
+      writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings));
+    }
+    if (parsed.prefs && typeof parsed.prefs === 'object' && CM) {
+      inputPrefs = CM.savePrefs(parsed.prefs);
+    }
+    if (parsed.touchLayouts && typeof parsed.touchLayouts === 'object') {
+      controlLayouts = parsed.touchLayouts;
+      writeStoredValue('retrotitles-touch-layouts', JSON.stringify(controlLayouts));
+    }
+    renderKeyboardMappings();
+    broadcastLiveControls();
+    msg('Imported control profile from ' + file.name + '.');
+  } catch (err) {
+    msg('Could not import keymap JSON: ' + err.message, false, 'error');
+  }
+});
+
 $('touch-controls-toggle').checked = touchControlsEnabled;
 $('touch-controls-toggle').addEventListener('change', () => setTouchControlsPreference($('touch-controls-toggle').checked));
 window.addEventListener('gamepadconnected', renderControllerStatus);
 window.addEventListener('gamepaddisconnected', renderControllerStatus);
 window.__retrotitlesOpenControls = record => { controlsRecord = record; controlsSystem = record.system || 'default'; renderKeyboardMappings(); activateTab('controls'); };
+syncMovementModeUI();
 renderKeyboardMappings();
 
 /* ==================== UPSCALER & AUTO-HDR DRAWER WIRING ==================== */
@@ -1975,6 +2825,13 @@ $('game-renderer').addEventListener('change', () => { try { updateGameRenderer($
 $('game-mute').addEventListener('change', () => { if (!$('game-mute').checked && Number($('game-volume').value) === 0) $('game-volume').value = '50'; applyGameAudio(); });
 $('game-volume').addEventListener('input', () => { if (Number($('game-volume').value) > 0) $('game-mute').checked = false; applyGameAudio(); });
 $('game-touch-controls').addEventListener('change', () => setTouchControlsPreference($('game-touch-controls').checked));
+$('game-movement-mode')?.addEventListener('change', () => {
+  if (!CM) return;
+  inputPrefs = CM.savePrefs({ movementMode: $('game-movement-mode').value });
+  syncMovementModeUI();
+  renderControllerStatus();
+  broadcastLiveControls();
+});
 $('game-controls-link').addEventListener('click', () => {
   $('game-settings-dialog').close();
   if (activeGameRecord) window.__retrotitlesOpenControls(activeGameRecord);
@@ -2381,7 +3238,11 @@ window.addEventListener('message', event => {
     if (scope !== activeControlScope || !mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return;
     const safeMapping = {};
     for (const [action] of controlActions) {
-      if (typeof mapping[action] === 'string' && controlKeyNames.includes(mapping[action])) safeMapping[action] = mapping[action];
+      const val = mapping[action];
+      if (typeof val === 'string') safeMapping[action] = val;
+      else if (val && typeof val === 'object' && !Array.isArray(val)) {
+        safeMapping[action] = { key: String(val.key || ''), alt: String(val.alt || ''), pad: String(val.pad || '') };
+      }
     }
     controlMappings[scope] = safeMapping;
     if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) {
@@ -2389,11 +3250,19 @@ window.addEventListener('message', event => {
     }
     return;
   }
+  if (event.source === $('fr').contentWindow && event.data?.type === 'rt-prefs-save') {
+    if (CM && event.data.prefs) {
+      inputPrefs = CM.savePrefs(event.data.prefs);
+      syncMovementModeUI();
+      renderControllerStatus();
+    }
+    return;
+  }
   if (event.source === $('fr').contentWindow && event.data?.type === 'rt-controls-layout-save') {
     const { scope, layout } = event.data;
     if (scope !== activeControlScope || !layout || typeof layout !== 'object' || Array.isArray(layout)) return;
     const safeLayout = {};
-    for (const key of ['pad', 'a', 'b', 'x', 'y', 'start']) {
+    for (const key of ['stick', 'pad', 'a', 'b', 'x', 'y', 'l1', 'r1', 'select', 'start']) {
       const position = layout[key]; if (!position || !Number.isFinite(Number(position.x)) || !Number.isFinite(Number(position.y))) continue;
       safeLayout[key] = { x: Math.max(4, Math.min(96, Number(position.x))), y: Math.max(6, Math.min(94, Number(position.y))) };
     }
