@@ -584,11 +584,40 @@
     return table;
   }
 
+  const MIRROR_PAIRS = [
+    ['l_up', 'up'],
+    ['l_down', 'down'],
+    ['l_left', 'left'],
+    ['l_right', 'right']
+  ];
+
+  const VIRTUAL_PAD_ID = 'RetroTitles Virtual Joystick';
+
+  function isVirtualGamepad(gamepad) {
+    return Boolean(gamepad && typeof gamepad.id === 'string' && gamepad.id.includes(VIRTUAL_PAD_ID));
+  }
+
+  function normalizeAnalogAxes(x, y, deadzone = DEFAULT_PREFS.deadzone) {
+    const dz = Math.max(0.05, Math.min(0.45, Number.isFinite(Number(deadzone)) ? Number(deadzone) : DEFAULT_PREFS.deadzone));
+    const mag = Math.hypot(x || 0, y || 0);
+    if (mag < dz || mag === 0) return { x: 0, y: 0, active: false, magnitude: 0 };
+    const clampedMag = Math.min(1, mag);
+    const scaled = (clampedMag - dz) / (1 - dz);
+    return {
+      x: Math.max(-1, Math.min(1, (x / mag) * scaled)),
+      y: Math.max(-1, Math.min(1, (y / mag) * scaled)),
+      active: true,
+      magnitude: scaled
+    };
+  }
+
   window.__retrotitlesControls = {
     STORAGE_KEYS,
     ACTIONS,
     ACTION_MAP,
     DEFAULT_PREFS,
+    MIRROR_PAIRS,
+    VIRTUAL_PAD_ID,
     KEY_OPTIONS,
     PRESETS,
     keySpec,
@@ -604,6 +633,8 @@
     buildEjsBridgeTable,
     buildEjsVirtualGamepadSettings,
     legacySimpleMap,
-    buildKeyboardLookupForSpecs
+    buildKeyboardLookupForSpecs,
+    isVirtualGamepad,
+    normalizeAnalogAxes
   };
 })();

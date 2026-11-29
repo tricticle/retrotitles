@@ -413,6 +413,18 @@
      <div id="player" class="lp-player">
       <canvas id="upscaler-canvas" class="lp-upscaler-canvas" hidden aria-hidden="true"></canvas>
       <iframe id="fr" title="Local title player" allow="autoplay; fullscreen; gamepad"></iframe>
+      <div id="perf-hud" class="lp-perf-hud" aria-live="off" hidden>
+       <div class="lp-perf-pill">
+        <span class="lp-perf-dot" aria-hidden="true"></span>
+        <span class="lp-perf-fps"><strong id="perf-hud-fps">--</strong> <small>FPS</small></span>
+        <span class="lp-perf-sep" aria-hidden="true"></span>
+        <span class="lp-perf-ft"><strong id="perf-hud-ft">--.-</strong> <small>ms</small></span>
+        <span id="perf-hud-game-sep" class="lp-perf-sep" aria-hidden="true" hidden></span>
+        <span id="perf-hud-game-wrap" class="lp-perf-game" hidden><small>GAME</small> <strong id="perf-hud-game">--</strong></span>
+        <span class="lp-perf-sep" aria-hidden="true"></span>
+        <span id="perf-hud-hz" class="lp-perf-hz">60Hz</span>
+       </div>
+      </div>
       <button id="fs-exit" class="lp-fullscreen-exit" type="button" aria-label="Exit fullscreen" title="Exit fullscreen"><svg data-lucide="minimize-2" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
      </div>
 

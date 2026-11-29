@@ -1391,6 +1391,104 @@ svg {
   overflow: hidden !important;
 }
 
+.lp-perf-hud {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: top 160ms ease;
+}
+
+.lp-player.has-top-touch-hud .lp-perf-hud {
+  top: 46px;
+}
+
+.lp-perf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 13, 19, 0.78);
+  color: #edf1f8;
+  font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+
+.lp-perf-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #35d07f;
+  box-shadow: 0 0 8px rgba(53, 208, 127, 0.75);
+  flex-shrink: 0;
+}
+
+.lp-perf-hud[data-tier="warn"] .lp-perf-dot {
+  background: #f0b44c;
+  box-shadow: 0 0 8px rgba(240, 180, 76, 0.75);
+}
+
+.lp-perf-hud[data-tier="drop"] .lp-perf-dot {
+  background: #ff5d6c;
+  box-shadow: 0 0 8px rgba(255, 93, 108, 0.75);
+}
+
+.lp-perf-fps strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.lp-perf-fps small,
+.lp-perf-ft small,
+.lp-perf-game small {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(212, 220, 235, 0.72);
+  letter-spacing: 0.05em;
+}
+
+.lp-perf-ft strong,
+.lp-perf-game strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: #d7e2f4;
+}
+
+.lp-perf-hz {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #82c8ff;
+}
+
+.lp-perf-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+@media (max-width: 560px) {
+  .lp-perf-pill {
+    gap: 6px;
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+  .lp-perf-fps strong {
+    font-size: 12.5px;
+  }
+}
+
 .lp-runtime-help {
   margin: 0;
   font-size: 12px;

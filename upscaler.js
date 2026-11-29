@@ -123,11 +123,8 @@
     in vec2 vUv;
     out vec4 fragColor;
 
-    vec3 fetchSafe(vec2 uv) {
-      vec2 sampleUv = clamp(uv, vec2(0.0), vec2(1.0));
-      vec3 currentColor = texture(uTex, sampleUv).rgb;
-      if (uPrevMix >= 0.999) return currentColor;
-      return mix(texture(uPrev, sampleUv).rgb, currentColor, clamp(uPrevMix, 0.0, 1.0));
+    vec3 fetchCur(vec2 uv) {
+      return texture(uTex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
     }
 
     float luma(vec3 c) {
@@ -155,7 +152,7 @@
           float wx = cubicWeight(float(x) - f.x);
           float w = wx * wy;
           vec2 sampleUv = (base + vec2(float(x), float(y)) + 0.5) * invSize;
-          sum += fetchSafe(sampleUv) * w;
+          sum += fetchCur(sampleUv) * w;
           weightSum += w;
         }
       }
@@ -165,10 +162,10 @@
     // Contrast Adaptive Sharpening
     vec3 applyCAS(vec2 uv, vec2 texSize, vec3 baseColor, float amount) {
       vec2 px = 1.0 / max(texSize, vec2(1.0));
-      vec3 n = fetchSafe(uv + vec2(0.0, -px.y));
-      vec3 s = fetchSafe(uv + vec2(0.0, px.y));
-      vec3 w = fetchSafe(uv + vec2(-px.x, 0.0));
-      vec3 e = fetchSafe(uv + vec2(px.x, 0.0));
+      vec3 n = fetchCur(uv + vec2(0.0, -px.y));
+      vec3 s = fetchCur(uv + vec2(0.0, px.y));
+      vec3 w = fetchCur(uv + vec2(-px.x, 0.0));
+      vec3 e = fetchCur(uv + vec2(px.x, 0.0));
       vec3 mn = min(baseColor, min(min(n, s), min(w, e)));
       vec3 mx = max(baseColor, max(max(n, s), max(w, e)));
       vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
@@ -187,15 +184,15 @@
       vec2 f = fract(coord) - 0.5;
       vec2 center = (floor(coord) + 0.5) * px;
 
-      vec3 c  = fetchSafe(center);
-      vec3 t  = fetchSafe(center + vec2(0.0, -px.y));
-      vec3 b  = fetchSafe(center + vec2(0.0, px.y));
-      vec3 l  = fetchSafe(center + vec2(-px.x, 0.0));
-      vec3 r  = fetchSafe(center + vec2(px.x, 0.0));
-      vec3 tl = fetchSafe(center + vec2(-px.x, -px.y));
-      vec3 tr = fetchSafe(center + vec2(px.x, -px.y));
-      vec3 bl = fetchSafe(center + vec2(-px.x, px.y));
-      vec3 br = fetchSafe(center + vec2(px.x, px.y));
+      vec3 c  = fetchCur(center);
+      vec3 t  = fetchCur(center + vec2(0.0, -px.y));
+      vec3 b  = fetchCur(center + vec2(0.0, px.y));
+      vec3 l  = fetchCur(center + vec2(-px.x, 0.0));
+      vec3 r  = fetchCur(center + vec2(px.x, 0.0));
+      vec3 tl = fetchCur(center + vec2(-px.x, -px.y));
+      vec3 tr = fetchCur(center + vec2(px.x, -px.y));
+      vec3 bl = fetchCur(center + vec2(-px.x, px.y));
+      vec3 br = fetchCur(center + vec2(px.x, px.y));
 
       float dDiag1 = length(tl - br);
       float dDiag2 = length(tr - bl);
@@ -231,7 +228,6 @@
     vec3 applyHDR(vec3 col, vec2 uv, vec2 texSize, int mode, float peak, float vibrance) {
       if (mode == 0 && vibrance <= 0.001) return col;
 
-      // Vibrance (chroma-aware saturation boost without clipping skin tones/highlights)
       float lum = luma(col);
       float maxC = max(col.r, max(col.g, col.b));
       float minC = min(col.r, min(col.g, col.b));
@@ -241,49 +237,46 @@
 
       if (mode == 0) return clamp(col, 0.0, 1.0);
 
-      // Soft highlight halation / bloom for emissive HDR speculars
       vec2 px = 1.5 / max(texSize, vec2(1.0));
       vec3 blur = (
-        fetchSafe(uv + vec2(px.x, 0.0)) +
-        fetchSafe(uv - vec2(px.x, 0.0)) +
-        fetchSafe(uv + vec2(0.0, px.y)) +
-        fetchSafe(uv - vec2(0.0, px.y))
+        fetchCur(uv + vec2(px.x, 0.0)) +
+        fetchCur(uv - vec2(px.x, 0.0)) +
+        fetchCur(uv + vec2(0.0, px.y)) +
+        fetchCur(uv - vec2(0.0, px.y))
       ) * 0.25;
       float glowMask = smoothstep(0.55, 1.0, luma(blur));
 
-      // Inverse Tone Map: expand highlights quadratically while keeping shadows anchored
-      vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2));
+      // Fast sRGB -> linear approximation (avoids expensive per-channel pow calls)
+      vec3 lin = col * (col * (0.305306011 * col + 0.682171111) + 0.012522878);
       float expand = 1.0 + peak * (mode == 2 ? 1.75 : 1.25);
       float highlightKnee = smoothstep(0.28, 1.0, lum);
       lin *= mix(0.96, expand, highlightKnee);
 
       if (mode == 2) {
-        // HDR Vivid: deep toe + vibrant primaries
-        lin = pow(lin, vec3(1.06));
+        lin = lin * mix(vec3(1.0), lin, 0.06);
         lin += blur * blur * glowMask * (0.18 * peak);
       } else if (mode == 3) {
-        // Cinema P3: slightly warmer D65 highlight roll-off
         lin *= vec3(1.03, 1.0, 0.96);
         lin += blur * blur * glowMask * (0.10 * peak);
       } else {
-        // Auto-HDR balanced
         lin += blur * blur * glowMask * (0.14 * peak);
       }
 
       vec3 mapped = acesFilmic(lin * 1.15);
-      return pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
+      vec3 s1 = sqrt(max(mapped, vec3(0.0)));
+      vec3 s2 = sqrt(s1);
+      vec3 s3 = sqrt(s2);
+      return clamp(0.662002687 * s1 + 0.684122060 * s2 - 0.323583601 * s3 - 0.022541147 * mapped, 0.0, 1.0);
     }
 
     vec3 applyCRT(vec3 col, vec2 uv, vec2 srcSize, vec2 dstSize, float strength) {
       if (strength <= 0.001) return col;
-      // Subtle scanline modulation scaled by source line luminance
       float scanPhase = uv.y * srcSize.y * 3.14159265;
       float beam = 0.5 + 0.5 * cos(scanPhase * 2.0);
       float lum = luma(col);
       float scanDepth = mix(0.45, 0.14, lum) * strength;
       col *= (1.0 - scanDepth * (1.0 - beam));
 
-      // Trinitron vertical aperture grille mask
       float maskX = mod(floor(uv.x * dstSize.x), 3.0);
       vec3 grille = vec3(
         maskX < 0.5 ? 1.08 : 0.90,
@@ -297,7 +290,6 @@
     void main() {
       vec2 uv = vUv;
 
-      // Subtle CRT barrel curvature in CRT mode
       if (uShaderMode == 4 && uScanlines > 0.05) {
         vec2 cc = uv - 0.5;
         float dist = dot(cc, cc) * (0.045 * uScanlines);
@@ -311,11 +303,11 @@
       vec3 color;
       if (uShaderMode == 0) {
         vec2 nearestUv = (floor(uv * uSrcSize) + 0.5) / max(uSrcSize, vec2(1.0));
-        color = fetchSafe(nearestUv);
+        color = fetchCur(nearestUv);
       } else if (uShaderMode == 1) {
         color = sampleBicubic(uv, uSrcSize);
       } else if (uShaderMode == 2) {
-        vec3 base = sampleBicubic(uv, uSrcSize);
+        vec3 base = (uDstSize.x > uSrcSize.x * 1.15) ? sampleBicubic(uv, uSrcSize) : fetchCur(uv);
         color = applyCAS(uv, uSrcSize, base, max(0.15, uSharpness));
       } else if (uShaderMode == 3) {
         color = sampleEdgeXBR(uv, uSrcSize);
@@ -323,7 +315,7 @@
           color = applyCAS(uv, uSrcSize, color, uSharpness * 0.45);
         }
       } else if (uShaderMode == 5) {
-        color = fetchSafe(uv);
+        color = fetchCur(uv);
       } else {
         color = sampleBicubic(uv, uSrcSize);
         if (uSharpness > 0.05) {
@@ -331,9 +323,14 @@
         }
       }
 
+      // Single-fetch temporal smoothing when display refresh exceeds game frame rate
+      if (uPrevMix < 0.999) {
+        vec3 prevColor = texture(uPrev, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+        color = mix(prevColor, color, clamp(uPrevMix, 0.0, 1.0));
+      }
+
       color = applyHDR(color, uv, uSrcSize, uHdrMode, uHdrPeak, uVibrance);
 
-      // Contrast & Brightness
       color = (color - 0.5) * uContrast + 0.5;
       color *= uBrightness;
       color = clamp(color, 0.0, 1.0);
@@ -358,6 +355,14 @@
     return shader;
   }
 
+  function detectDisplayTierHz(fps) {
+    if (!fps || fps < 15) return 60;
+    if (fps >= 132) return 144;
+    if (fps >= 105) return 120;
+    if (fps >= 78) return 90;
+    return 60;
+  }
+
   class WebGL2Upscaler {
     constructor() {
       this.config = readConfig();
@@ -370,28 +375,62 @@
       this.program = null;
       this.texture = null;
       this.texPrev = null;
+      this.texAllocW = 0;
+      this.texAllocH = 0;
+      this.prevAllocW = 0;
+      this.prevAllocH = 0;
+
+      // Zero-readback frame timing & pacing state
       this.framesUploaded = 0;
+      this.lastSrcSeq = -1;
       this.lastNewAt = 0;
-      this.frameInterval = 1000 / 60;
-      this.lastProbe = null;
-      this.probe = null;
-      this.probeCtx = null;
+      this.prevTickAt = 0;
+      this.displayIntervalMs = 1000 / 60;
+      this.gameIntervalMs = 1000 / 60;
+      this.lastFrameTimeMs = 16.7;
+      this.avgFrameTimeMs = 16.7;
+      this.windowFrameTimes = [];
+
+      // Resize/layout & DOM discovery caches
+      this.boxWidth = 800;
+      this.boxHeight = 600;
+      this.resizeObserver = null;
+      this.docObserver = null;
+      this.observedDoc = null;
+      this.cachedSourceCanvas = null;
+      this.lastCanvasScanAt = 0;
+      this.lastLayoutKey = '';
+      this.lastCssStateKey = '';
+      this.needsRedraw = true;
+      this.lastRenderedMix = 1;
+
       this.uniforms = {};
       this.tainted = false;
       this.lastSourceCanvas = null;
+
+      // Real FPS measurement counters (never inflated/faked)
       this.frameCount = 0;
+      this.gameFrameDelta = 0;
+      this.lastSeqForFps = -1;
       this.fpsWindowStart = performance.now();
+      this.lastTelemetryEmitAt = 0;
       this.measuredFps = 0;
+      this.measuredGameFps = 0;
       this.telemetry = {
         status: 'Idle',
         fps: 0,
+        gameFps: 0,
+        frameTimeMs: 0,
+        maxFrameTimeMs: 0,
+        displayHz: 60,
         sourceWidth: 0,
         sourceHeight: 0,
         outputWidth: 0,
         outputHeight: 0,
         scale: '1.0x',
         colorSpace: 'srgb',
-        mode: 'native'
+        mode: 'native',
+        smoothingActive: false
       };
       this.listeners = new Set();
     }
@@ -402,8 +441,15 @@
       return () => this.listeners.delete(cb);
     }
 
-    emitTelemetry(patch = {}) {
+    emitTelemetry(patch = {}, force = false) {
+      const now = performance.now();
+      const statusChanged = patch.status && patch.status !== this.telemetry.status;
+      const modeChanged = patch.mode && patch.mode !== this.telemetry.mode;
       this.telemetry = { ...this.telemetry, ...patch };
+      if (!force && !statusChanged && !modeChanged && now - this.lastTelemetryEmitAt < 200) {
+        return;
+      }
+      this.lastTelemetryEmitAt = now;
       this.listeners.forEach(cb => {
         try { cb(this.telemetry); } catch (e) {}
       });
@@ -427,9 +473,20 @@
         if (!patch.preset && !onlyBoost) this.config.preset = 'custom';
       }
       if (previousBoost !== Boolean(this.config.fpsBoost)) this.resetFrameHistory();
+      this.needsRedraw = true;
+      this.lastLayoutKey = '';
+      this.lastCssStateKey = '';
       writeConfig(this.config);
-      this.applyCssFilterFallback();
+      this.syncCaptureFlagToIframe();
+      this.applyCssFilterFallback(true);
       return this.getConfig();
+    }
+
+    syncCaptureFlagToIframe() {
+      try {
+        const win = this.iframe?.contentWindow;
+        if (win) win.__rtCaptureEnabled = this.config.pipeline === 'webgl2';
+      } catch (e) {}
     }
 
     initWebGL(canvas) {
@@ -438,13 +495,14 @@
       const gl = canvas.getContext('webgl2', {
         alpha: false,
         antialias: false,
+        depth: false,
+        stencil: false,
         desynchronized: true,
         powerPreference: 'high-performance',
-        preserveDrawingBuffer: false
+        preserveDrawingBuffer: true
       });
       if (!gl) return false;
 
-      // Enable Display-P3 wide color gamut buffer if supported
       let colorSpace = 'srgb';
       try {
         if ('drawingBufferColorSpace' in gl) {
@@ -503,6 +561,10 @@
         this.program = program;
         this.texture = tex;
         this.texPrev = texPrev;
+        this.texAllocW = 0;
+        this.texAllocH = 0;
+        this.prevAllocW = 0;
+        this.prevAllocH = 0;
         this.resetFrameHistory();
         this.uniforms = {
           uTex: gl.getUniformLocation(program, 'uTex'),
@@ -529,61 +591,64 @@
 
     resetFrameHistory() {
       this.framesUploaded = 0;
+      this.lastSrcSeq = -1;
+      this.lastSeqForFps = -1;
       this.lastNewAt = 0;
-      this.frameInterval = 1000 / 60;
-      this.lastProbe = null;
+      this.gameIntervalMs = 1000 / 60;
+      this.needsRedraw = true;
+      this.lastRenderedMix = 1;
     }
 
-    detectNewFrame(src, now) {
-      if (!this.probe) {
-        this.probe = document.createElement('canvas');
-        this.probe.width = 32;
-        this.probe.height = 18;
-        this.probeCtx = this.probe.getContext('2d', { willReadFrequently: true });
-      }
-      if (!this.probeCtx) return true;
-      try {
-        this.probeCtx.drawImage(src, 0, 0, 32, 18);
-        const pixels = this.probeCtx.getImageData(0, 0, 32, 18).data;
-        const previousPixels = this.lastProbe;
-        let difference = 0;
-        if (previousPixels) {
-          for (let index = 0; index < pixels.length; index += 4) {
-            difference += Math.abs(pixels[index] - previousPixels[index])
-              + Math.abs(pixels[index + 1] - previousPixels[index + 1])
-              + Math.abs(pixels[index + 2] - previousPixels[index + 2]);
-          }
-        }
-        this.lastProbe = pixels;
-        if (previousPixels && difference <= 24) return false;
-
-        const interval = now - this.lastNewAt;
-        if (this.lastNewAt && interval > 5 && interval < 80) {
-          this.frameInterval = this.frameInterval * 0.8 + interval * 0.2;
-        }
-        this.lastNewAt = now;
-        return true;
-      } catch (error) {
-        return true;
+    measurePlayerBox() {
+      if (!this.playerBox) return;
+      const rect = this.playerBox.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.boxWidth = rect.width;
+        this.boxHeight = rect.height;
+        this.lastLayoutKey = '';
+        this.needsRedraw = true;
       }
     }
 
-    findSourceCanvas() {
-      if (!this.iframe) return null;
+    refreshSourceCanvasCache(force = false) {
+      if (!this.iframe) {
+        this.cachedSourceCanvas = null;
+        return null;
+      }
       let doc;
-      try { doc = this.iframe.contentDocument; } catch (e) { return null; }
-      if (!doc) return null;
-      const canvases = Array.from(doc.querySelectorAll('canvas'));
-      if (!canvases.length) return null;
-      // Pick the largest visible non-zero canvas
+      try { doc = this.iframe.contentDocument; } catch (e) { this.cachedSourceCanvas = null; return null; }
+      if (!doc) { this.cachedSourceCanvas = null; return null; }
+
+      if (doc !== this.observedDoc) {
+        this.docObserver?.disconnect();
+        this.observedDoc = doc;
+        this.cachedSourceCanvas = null;
+        if (typeof MutationObserver === 'function' && doc.documentElement) {
+          this.docObserver = new MutationObserver(() => {
+            this.lastCanvasScanAt = 0;
+          });
+          this.docObserver.observe(doc.documentElement, { childList: true, subtree: true });
+        }
+      }
+
+      const now = performance.now();
+      const cached = this.cachedSourceCanvas;
+      if (!force && cached && cached.isConnected && cached.width > 0 && cached.height > 0 && cached.style.display !== 'none' && now - this.lastCanvasScanAt < 500) {
+        return cached;
+      }
+
+      this.lastCanvasScanAt = now;
+      const canvases = doc.getElementsByTagName('canvas');
       let best = null, bestArea = 0;
-      for (const cv of canvases) {
+      for (let i = 0; i < canvases.length; i++) {
+        const cv = canvases[i];
         const area = (cv.width || 0) * (cv.height || 0);
         if (area > bestArea && cv.style.display !== 'none') {
           best = cv;
           bestArea = area;
         }
       }
+      this.cachedSourceCanvas = best;
       return best;
     }
 
@@ -604,20 +669,33 @@
         } catch (e) {}
         this.lastSourceCanvas = null;
       }
-      if (this.hostCanvas) {
+      if (this.hostCanvas && !this.hostCanvas.hidden) {
         this.hostCanvas.hidden = true;
       }
+      this.lastLayoutKey = '';
+      this.lastCssStateKey = '';
     }
 
-    applyCssFilterFallback() {
+    applyCssFilterFallback(force = false) {
       if (!this.iframe) return;
       const filterEl = window.__retrotitlesLegacyFilter || 'none';
-      if (this.config.pipeline === 'native' || (this.gl && !this.tainted && this.lastSourceCanvas && this.config.pipeline === 'webgl2')) {
-        // When WebGL2 compositor handles rendering directly, keep CSS filter cleanly on base legacy setting only
+      const useNativeOrWebgl = this.config.pipeline === 'native' || (this.gl && !this.tainted && this.lastSourceCanvas && this.config.pipeline === 'webgl2');
+      const stateKey = [
+        useNativeOrWebgl ? 'direct' : 'css',
+        filterEl,
+        this.config.contrast,
+        this.config.brightness,
+        this.config.vibrance,
+        this.config.hdrMode,
+        this.config.sharpness
+      ].join('|');
+      if (!force && stateKey === this.lastCssStateKey) return;
+      this.lastCssStateKey = stateKey;
+
+      if (useNativeOrWebgl) {
         this.iframe.style.filter = filterEl === 'none' ? '' : filterEl;
         return;
       }
-      // Enhanced SVG/CSS GPU filter fallback for cross-origin or DOM-only titles
       const parts = [];
       if (filterEl && filterEl !== 'none') parts.push(filterEl);
       const contrast = (this.config.contrast || 100) / 100;
@@ -633,10 +711,8 @@
     }
 
     computeTargetRect(srcWidth, srcHeight) {
-      if (!this.playerBox) return { x: 0, y: 0, w: 800, h: 600 };
-      const box = this.playerBox.getBoundingClientRect();
-      const availW = Math.max(1, box.width);
-      const availH = Math.max(1, box.height);
+      const availW = Math.max(1, this.boxWidth || 800);
+      const availH = Math.max(1, this.boxHeight || 600);
       const display = window.__retrotitlesDisplaySettings || {};
       const pixelPerfect = display.integerScaling || display.displayScale === 'integer';
       const scaleMult = display.displayScale === '150' ? 1.5 : display.displayScale === '200' ? 2 : 1;
@@ -671,10 +747,24 @@
       this.tainted = false;
       this.active = true;
       this.fpsWindowStart = performance.now();
+      this.prevTickAt = 0;
       this.frameCount = 0;
+      this.gameFrameDelta = 0;
+      this.windowFrameTimes.length = 0;
+      this.measuredFps = 0;
+      this.measuredGameFps = 0;
+      this.lastTelemetryEmitAt = 0;
       this.resetFrameHistory();
+      this.measurePlayerBox();
+      this.syncCaptureFlagToIframe();
+
+      if (typeof ResizeObserver === 'function' && playerBox) {
+        this.resizeObserver = new ResizeObserver(() => this.measurePlayerBox());
+        this.resizeObserver.observe(playerBox);
+      }
 
       if (hostCanvas) this.initWebGL(hostCanvas);
+      this.applyCssFilterFallback(true);
 
       const loop = now => {
         if (!this.active) return;
@@ -688,150 +778,295 @@
       this.active = false;
       if (this.rafId) cancelAnimationFrame(this.rafId);
       this.rafId = 0;
+      this.resizeObserver?.disconnect();
+      this.resizeObserver = null;
+      this.docObserver?.disconnect();
+      this.docObserver = null;
+      this.observedDoc = null;
+      this.cachedSourceCanvas = null;
       this.resetFrameHistory();
       this.restoreSourceVisibility();
       if (this.iframe) this.iframe.style.filter = window.__retrotitlesLegacyFilter || '';
-      this.emitTelemetry({ status: 'Standby', fps: 0, sourceWidth: 0, sourceHeight: 0, outputWidth: 0, outputHeight: 0, scale: '1.0x', mode: 'native' });
+      this.emitTelemetry({
+        status: 'Standby',
+        fps: 0,
+        gameFps: 0,
+        frameTimeMs: 0,
+        maxFrameTimeMs: 0,
+        sourceWidth: 0,
+        sourceHeight: 0,
+        outputWidth: 0,
+        outputHeight: 0,
+        scale: '1.0x',
+        mode: 'native',
+        smoothingActive: false
+      }, true);
+    }
+
+    updateMetrics(now, src) {
+      this.frameCount++;
+      if (this.prevTickAt > 0) {
+        const dt = now - this.prevTickAt;
+        if (dt > 1 && dt < 250) {
+          this.lastFrameTimeMs = dt;
+          this.displayIntervalMs = this.displayIntervalMs * 0.9 + dt * 0.1;
+          this.windowFrameTimes.push(dt);
+          if (this.windowFrameTimes.length > 180) this.windowFrameTimes.shift();
+        }
+      }
+      this.prevTickAt = now;
+
+      const seq = src && typeof src.__rtFrameSeq === 'number' ? src.__rtFrameSeq : -1;
+      if (seq >= 0) {
+        if (this.lastSeqForFps < 0) {
+          this.lastSeqForFps = seq;
+        } else if (seq !== this.lastSeqForFps) {
+          // Count unique rendered frames (clamp spike if multiple draws occurred in single frame)
+          this.gameFrameDelta++;
+          this.lastSeqForFps = seq;
+        }
+      }
+
+      const elapsed = now - this.fpsWindowStart;
+      if (elapsed >= 400) {
+        this.measuredFps = Math.round((this.frameCount * 1000) / elapsed);
+        this.measuredGameFps = seq >= 0 ? Math.round((this.gameFrameDelta * 1000) / elapsed) : 0;
+
+        const samples = this.windowFrameTimes;
+        if (samples.length) {
+          let sum = 0;
+          let maxDt = 0;
+          for (let i = 0; i < samples.length; i++) {
+            sum += samples[i];
+            if (samples[i] > maxDt) maxDt = samples[i];
+          }
+          this.avgFrameTimeMs = sum / samples.length;
+          this.maxFrameTimeMs = maxDt;
+        } else {
+          this.avgFrameTimeMs = this.displayIntervalMs;
+          this.maxFrameTimeMs = this.displayIntervalMs;
+        }
+
+        this.frameCount = 0;
+        this.gameFrameDelta = 0;
+        this.fpsWindowStart = now;
+      }
+    }
+
+    uploadTexture(gl, tex, src, allocW, allocH) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      if (allocW !== src.width || allocH !== src.height) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, src.width, src.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        return true;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      return false;
     }
 
     tick(now) {
-      this.frameCount++;
-      if (now - this.fpsWindowStart >= 600) {
-        this.measuredFps = Math.round((this.frameCount * 1000) / (now - this.fpsWindowStart));
-        this.frameCount = 0;
-        this.fpsWindowStart = now;
-      }
+      const src = this.refreshSourceCanvasCache(false);
+      this.updateMetrics(now, src);
+
+      const displayHz = detectDisplayTierHz(this.measuredFps || Math.round(1000 / Math.max(4, this.displayIntervalMs)));
 
       if (this.config.pipeline === 'native') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
-        const src = this.findSourceCanvas();
         this.emitTelemetry({
           status: 'Native Renderer',
           fps: this.measuredFps,
+          gameFps: this.measuredGameFps,
+          frameTimeMs: this.avgFrameTimeMs,
+          maxFrameTimeMs: this.maxFrameTimeMs,
+          displayHz,
           sourceWidth: src?.width || 0,
           sourceHeight: src?.height || 0,
           outputWidth: src?.clientWidth || this.iframe?.clientWidth || 0,
           outputHeight: src?.clientHeight || this.iframe?.clientHeight || 0,
           scale: '1.0x',
-          mode: 'native'
+          mode: 'native',
+          smoothingActive: false
         });
         return;
       }
 
-      const src = this.findSourceCanvas();
       if (!src || !this.gl || this.tainted || this.config.pipeline === 'svg-fallback') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
         this.emitTelemetry({
           status: this.tainted ? 'SVG HDR Fallback (Protected)' : src ? 'SVG HDR Filter' : 'Waiting for frame…',
           fps: this.measuredFps,
+          gameFps: this.measuredGameFps,
+          frameTimeMs: this.avgFrameTimeMs,
+          maxFrameTimeMs: this.maxFrameTimeMs,
+          displayHz,
           sourceWidth: src?.width || 0,
           sourceHeight: src?.height || 0,
           outputWidth: this.iframe?.clientWidth || 0,
           outputHeight: this.iframe?.clientHeight || 0,
           scale: '1.0x',
-          mode: 'svg-fallback'
+          mode: 'svg-fallback',
+          smoothingActive: false
         });
         return;
       }
 
       if (src.width === 0 || src.height === 0) return;
 
-      // Keep UI controls inside the iframe crisp while hiding only the raw source canvas behind our WebGL2 output
       if (this.lastSourceCanvas !== src) {
         this.restoreSourceVisibility();
         this.lastSourceCanvas = src;
         this.resetFrameHistory();
+        try {
+          src.style.opacity = '0.001';
+          const doc = src.ownerDocument;
+          if (doc?.documentElement && doc.documentElement.dataset.rtTransparent !== '1') {
+            doc.documentElement.dataset.rtTransparent = '1';
+            doc.documentElement.style.background = 'transparent';
+            if (doc.body) doc.body.style.background = 'transparent';
+            const gameEl = doc.getElementById('game');
+            if (gameEl) gameEl.style.background = 'transparent';
+          }
+        } catch (e) {}
+        this.applyCssFilterFallback(true);
       }
-      try {
-        src.style.opacity = '0.001';
-        const doc = src.ownerDocument;
-        if (doc?.documentElement && doc.documentElement.dataset.rtTransparent !== '1') {
-          doc.documentElement.dataset.rtTransparent = '1';
-          doc.documentElement.style.background = 'transparent';
-          if (doc.body) doc.body.style.background = 'transparent';
-          const gameEl = doc.getElementById('game');
-          if (gameEl) gameEl.style.background = 'transparent';
-        }
-      } catch (e) {}
 
       const rect = this.computeTargetRect(src.width, src.height);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const backingW = Math.max(1, Math.round(rect.w * dpr));
       const backingH = Math.max(1, Math.round(rect.h * dpr));
+      const layoutKey = `${rect.x}|${rect.y}|${rect.w}|${rect.h}|${backingW}|${backingH}`;
 
-      this.hostCanvas.hidden = false;
-      this.hostCanvas.style.left = rect.x + 'px';
-      this.hostCanvas.style.top = rect.y + 'px';
-      this.hostCanvas.style.width = rect.w + 'px';
-      this.hostCanvas.style.height = rect.h + 'px';
-
-      if (this.hostCanvas.width !== backingW || this.hostCanvas.height !== backingH) {
-        this.hostCanvas.width = backingW;
-        this.hostCanvas.height = backingH;
+      if (layoutKey !== this.lastLayoutKey) {
+        this.lastLayoutKey = layoutKey;
+        this.needsRedraw = true;
+        this.hostCanvas.hidden = false;
+        this.hostCanvas.style.left = rect.x + 'px';
+        this.hostCanvas.style.top = rect.y + 'px';
+        this.hostCanvas.style.width = rect.w + 'px';
+        this.hostCanvas.style.height = rect.h + 'px';
+        if (this.hostCanvas.width !== backingW || this.hostCanvas.height !== backingH) {
+          this.hostCanvas.width = backingW;
+          this.hostCanvas.height = backingH;
+        }
+      } else if (this.hostCanvas.hidden) {
+        this.hostCanvas.hidden = false;
       }
 
       const gl = this.gl;
       const boost = Boolean(this.config.fpsBoost);
-      const isNewFrame = boost ? this.detectNewFrame(src, now) : true;
-      try {
-        if (isNewFrame) {
-          if (boost) [this.texture, this.texPrev] = [this.texPrev, this.texture];
+      const hasSeq = typeof src.__rtFrameSeq === 'number';
+      const isNewFrame = hasSeq
+        ? (src.__rtFrameSeq !== this.lastSrcSeq || this.framesUploaded === 0)
+        : true;
+
+      if (isNewFrame) {
+        if (hasSeq) this.lastSrcSeq = src.__rtFrameSeq;
+        if (this.lastNewAt > 0) {
+          const gDt = now - this.lastNewAt;
+          if (gDt > 4 && gDt < 100) {
+            this.gameIntervalMs = this.gameIntervalMs * 0.8 + gDt * 0.2;
+          }
+        }
+        this.lastNewAt = now;
+
+        try {
+          if (boost && this.framesUploaded >= 1) {
+            const tmpTex = this.texture;
+            this.texture = this.texPrev;
+            this.texPrev = tmpTex;
+            const tmpW = this.texAllocW;
+            const tmpH = this.texAllocH;
+            this.texAllocW = this.prevAllocW;
+            this.texAllocH = this.prevAllocH;
+            this.prevAllocW = tmpW;
+            this.prevAllocH = tmpH;
+          }
           gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, this.texture);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          if (this.uploadTexture(gl, this.texture, src, this.texAllocW, this.texAllocH)) {
+            this.texAllocW = src.width;
+            this.texAllocH = src.height;
+          }
+          if (boost && this.framesUploaded === 0) {
+            gl.activeTexture(gl.TEXTURE1);
+            if (this.uploadTexture(gl, this.texPrev, src, this.prevAllocW, this.prevAllocH)) {
+              this.prevAllocW = src.width;
+              this.prevAllocH = src.height;
+            }
+            gl.activeTexture(gl.TEXTURE0);
+          }
           this.framesUploaded++;
+          this.needsRedraw = true;
+        } catch (err) {
+          if (err.name === 'SecurityError') {
+            this.tainted = true;
+            this.restoreSourceVisibility();
+            this.applyCssFilterFallback(true);
+          }
+          return;
         }
-      } catch (err) {
-        if (err.name === 'SecurityError') {
-          this.tainted = true;
-          this.restoreSourceVisibility();
-          this.applyCssFilterFallback();
-        }
-        return;
       }
 
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.texPrev);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.viewport(0, 0, backingW, backingH);
-      gl.useProgram(this.program);
+      // Apply temporal smoothing ONLY when display refresh truly exceeds game render rate (e.g. 60fps->90/120Hz or 30fps->60/90/120Hz)
+      const refreshExceedsGame = boost && this.framesUploaded >= 2 && (this.gameIntervalMs > this.displayIntervalMs * 1.15);
+      let frameMix = 1.0;
+      if (refreshExceedsGame) {
+        const span = Math.max(6, this.gameIntervalMs - this.displayIntervalMs * 0.45);
+        const progress = Math.min(1, Math.max(0, (now - this.lastNewAt) / span));
+        frameMix = 0.45 + 0.55 * progress;
+      }
 
-      const shaderMap = { nearest: 0, bicubic: 1, cas: 2, xbr: 3, crt: 4, none: 5 };
-      const hdrMap = { off: 0, 'auto-hdr': 1, 'hdr-vivid': 2, 'cinema-p3': 3 };
-      const frameMix = boost && this.framesUploaded >= 2
-        ? Math.min(1, Math.max(0, (now - this.lastNewAt) / this.frameInterval))
-        : 1;
+      const mixChanged = Math.abs(frameMix - this.lastRenderedMix) > 0.004;
+      if (this.needsRedraw || mixChanged) {
+        this.needsRedraw = false;
+        this.lastRenderedMix = frameMix;
 
-      gl.uniform1i(this.uniforms.uTex, 0);
-      gl.uniform1i(this.uniforms.uPrev, 1);
-      gl.uniform1f(this.uniforms.uPrevMix, frameMix);
-      gl.uniform2f(this.uniforms.uSrcSize, src.width, src.height);
-      gl.uniform2f(this.uniforms.uDstSize, backingW, backingH);
-      gl.uniform1i(this.uniforms.uShaderMode, shaderMap[this.config.shader] ?? 2);
-      gl.uniform1i(this.uniforms.uHdrMode, hdrMap[this.config.hdrMode] ?? 1);
-      gl.uniform1f(this.uniforms.uSharpness, (this.config.sharpness || 0) / 100);
-      gl.uniform1f(this.uniforms.uHdrPeak, (this.config.hdrPeak || 0) / 100);
-      gl.uniform1f(this.uniforms.uVibrance, (this.config.vibrance || 0) / 100);
-      gl.uniform1f(this.uniforms.uScanlines, (this.config.scanlines || 0) / 100);
-      gl.uniform1f(this.uniforms.uContrast, (this.config.contrast || 100) / 100);
-      gl.uniform1f(this.uniforms.uBrightness, (this.config.brightness || 100) / 100);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.texture);
+        if (frameMix < 0.999) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, this.texPrev);
+          gl.activeTexture(gl.TEXTURE0);
+        }
+        gl.viewport(0, 0, backingW, backingH);
+        gl.useProgram(this.program);
 
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        const shaderMap = { nearest: 0, bicubic: 1, cas: 2, xbr: 3, crt: 4, none: 5 };
+        const hdrMap = { off: 0, 'auto-hdr': 1, 'hdr-vivid': 2, 'cinema-p3': 3 };
+
+        gl.uniform1i(this.uniforms.uTex, 0);
+        gl.uniform1i(this.uniforms.uPrev, 1);
+        gl.uniform1f(this.uniforms.uPrevMix, frameMix);
+        gl.uniform2f(this.uniforms.uSrcSize, src.width, src.height);
+        gl.uniform2f(this.uniforms.uDstSize, backingW, backingH);
+        gl.uniform1i(this.uniforms.uShaderMode, shaderMap[this.config.shader] ?? 2);
+        gl.uniform1i(this.uniforms.uHdrMode, hdrMap[this.config.hdrMode] ?? 1);
+        gl.uniform1f(this.uniforms.uSharpness, (this.config.sharpness || 0) / 100);
+        gl.uniform1f(this.uniforms.uHdrPeak, (this.config.hdrPeak || 0) / 100);
+        gl.uniform1f(this.uniforms.uVibrance, (this.config.vibrance || 0) / 100);
+        gl.uniform1f(this.uniforms.uScanlines, (this.config.scanlines || 0) / 100);
+        gl.uniform1f(this.uniforms.uContrast, (this.config.contrast || 100) / 100);
+        gl.uniform1f(this.uniforms.uBrightness, (this.config.brightness || 100) / 100);
+
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
 
       const scaleFactor = (backingW / Math.max(1, src.width)).toFixed(1) + 'x';
       this.emitTelemetry({
-        status: boost ? 'WebGL2 GPU · 120 Hz Frame Smoothing' : 'WebGL2 GPU Active',
+        status: refreshExceedsGame ? `WebGL2 GPU · ${displayHz}Hz Frame Smoothing` : 'WebGL2 GPU Active',
         fps: this.measuredFps,
+        gameFps: this.measuredGameFps,
+        frameTimeMs: this.avgFrameTimeMs,
+        maxFrameTimeMs: this.maxFrameTimeMs,
+        displayHz,
         sourceWidth: src.width,
         sourceHeight: src.height,
         outputWidth: backingW,
         outputHeight: backingH,
         scale: scaleFactor,
-        mode: 'webgl2'
+        mode: 'webgl2',
+        smoothingActive: refreshExceedsGame
       });
     }
   }
