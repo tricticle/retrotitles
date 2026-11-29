@@ -509,7 +509,7 @@
     }
 
     if (mode === 'joystick') {
-      // Pure Joystick mode — nipplejs thumbstick only (no D-Pad buttons)
+      // Pure Joystick mode — centered inside .ejs_virtualGamepad_left
       items.push({
         type: 'zone',
         id: 'stick',
@@ -521,13 +521,13 @@
         inputValues: analog ? [16, 17, 18, 19] : [4, 5, 6, 7]
       });
     } else if (mode === 'both') {
-      // Default Both mode — Analog/Smooth Thumbstick bottom-left + D-Pad cleanly above it
+      // Default Both mode — Analog Thumbstick anchored at bottom of .b_stick + D-Pad anchored cleanly at top of .ejs_virtualGamepad_left
       items.push({
         type: 'zone',
         id: 'stick',
         location: 'left',
         left: '50%',
-        top: '68%',
+        top: '50%',
         color: '#f0b44c',
         joystickInput: analog,
         inputValues: analog ? [16, 17, 18, 19] : [4, 5, 6, 7]
@@ -536,8 +536,8 @@
         type: 'dpad',
         id: 'dpad',
         location: 'left',
-        left: '0%',
-        top: '-82%',
+        left: '14%',
+        top: '0%',
         joystickInput: false,
         inputValues: [4, 5, 6, 7]
       });
@@ -547,8 +547,8 @@
         type: 'dpad',
         id: 'dpad',
         location: 'left',
-        left: '50%',
-        top: '50%',
+        left: '0%',
+        top: '0%',
         joystickInput: false,
         inputValues: [4, 5, 6, 7]
       });
