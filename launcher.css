@@ -1293,6 +1293,14 @@ svg {
   gap: 12px 16px;
 }
 
+.hub-upscaler-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .hub-ctrl-field {
   display: grid;
   gap: 6px;
@@ -1641,11 +1649,13 @@ svg {
 /* ==================== CONTROLS STUDIO ==================== */
 .lp-controls-panel {
   display: grid;
+  min-width: 0;
   gap: 16px;
 }
 
 .hub-controls-grid {
   display: grid;
+  min-width: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 16px;
 }
@@ -1759,11 +1769,14 @@ svg {
 
 .hub-movement-bar {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
 .hub-movement-head {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
@@ -1810,6 +1823,7 @@ svg {
 
 .hub-movement-options {
   display: grid;
+  min-width: 0;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 10px 18px;
   padding-top: 10px;
@@ -2532,8 +2546,12 @@ svg {
   }
 
   .hub-controls-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+
+  .hub-movement-options {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .lp-settings-group {
