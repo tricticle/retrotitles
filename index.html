@@ -351,6 +351,10 @@
         <button type="button" class="lp-filter-chip" data-upscale-preset="default-graphics">Default Graphics (No Upscale)</button>
         <button type="button" class="lp-filter-chip" data-upscale-preset="native">Native Bypass</button>
        </div>
+       <div class="hub-upscaler-sysbar">
+        <span id="up-system-profile" class="hub-mono hub-dim">Global preset</span>
+        <button id="up-system-reset" type="button" class="lp-filter-chip" hidden>Reset system</button>
+       </div>
       </div>
 
       <div class="hub-upscaler-grid">
@@ -402,18 +406,41 @@
         <span>Contrast <strong id="up-contrast-val" class="hub-mono">106%</strong></span>
         <input id="up-contrast" type="range" min="75" max="135" step="1" value="106">
        </label>
+       <label class="hub-ctrl-field">
+        <span>Performance HUD</span>
+        <select id="up-perf-hud">
+         <option value="compact">Compact (FPS · ms · Hz)</option>
+         <option value="detailed">Detailed (+ 1% Low · Drops · Pass)</option>
+         <option value="off">Hidden</option>
+        </select>
+       </label>
+       <label class="hub-ctrl-field">
+        <span>Upscaler Resolution Cap</span>
+        <select id="up-dpr-cap">
+         <option value="native">Native DPR (Auto)</option>
+         <option value="1x">1x DPR Cap (Mobile Perf)</option>
+        </select>
+       </label>
+       <label class="hub-ctrl-field">
+        <span>Smoothing Strength <strong id="up-smooth-strength-val" class="hub-mono">65%</strong></span>
+        <input id="up-smooth-strength" type="range" min="0" max="100" step="5" value="65">
+       </label>
        <label class="lp-setting-toggle" for="up-fps-boost">
         <span>120 Hz frame smoothing (FPS boost)</span>
         <input id="up-fps-boost" type="checkbox">
        </label>
-       <p class="hub-upscaler-note">Blends captured frames for smoother motion on high-refresh displays. It does not change game logic and may add a frame of latency.</p>
+       <label class="lp-setting-toggle" for="up-auto-system-presets">
+        <span>Remember &amp; apply preset per system</span>
+        <input id="up-auto-system-presets" type="checkbox" checked>
+       </label>
+       <p class="hub-upscaler-note">Motion-weighted temporal blending smooths 30/60 FPS titles on 90/120 Hz displays without generating fake frames; 1x DPR reduces mobile GPU fill-rate load.</p>
       </div>
      </section>
 
      <div id="player" class="lp-player">
       <canvas id="upscaler-canvas" class="lp-upscaler-canvas" hidden aria-hidden="true"></canvas>
       <iframe id="fr" title="Local title player" allow="autoplay; fullscreen; gamepad"></iframe>
-      <div id="perf-hud" class="lp-perf-hud" aria-live="off" hidden>
+      <div id="perf-hud" class="lp-perf-hud" data-mode="compact" aria-live="off" hidden>
        <div class="lp-perf-pill">
         <span class="lp-perf-dot" aria-hidden="true"></span>
         <span class="lp-perf-fps"><strong id="perf-hud-fps">--</strong> <small>FPS</small></span>
@@ -423,6 +450,14 @@
         <span id="perf-hud-game-wrap" class="lp-perf-game" hidden><small>GAME</small> <strong id="perf-hud-game">--</strong></span>
         <span class="lp-perf-sep" aria-hidden="true"></span>
         <span id="perf-hud-hz" class="lp-perf-hz">60Hz</span>
+        <span id="perf-hud-detail" class="lp-perf-detail" hidden>
+         <span class="lp-perf-sep" aria-hidden="true"></span>
+         <span class="lp-perf-stat"><small>1% LOW</small> <strong id="perf-hud-low1">--</strong></span>
+         <span class="lp-perf-sep" aria-hidden="true"></span>
+         <span class="lp-perf-stat"><small>DROPS</small> <strong id="perf-hud-drops">0</strong></span>
+         <span class="lp-perf-sep" aria-hidden="true"></span>
+         <span class="lp-perf-stat"><small>PASS</small> <strong id="perf-hud-pass">--</strong></span>
+        </span>
        </div>
       </div>
       <button id="fs-exit" class="lp-fullscreen-exit" type="button" aria-label="Exit fullscreen" title="Exit fullscreen"><svg data-lucide="minimize-2" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
@@ -531,6 +566,10 @@
       <label class="lp-setting-toggle" for="controls-auto-touch-off">
        <span>Disable on-screen touch controls while a gamepad is connected</span>
        <input id="controls-auto-touch-off" type="checkbox" checked>
+      </label>
+      <label class="lp-setting-toggle" for="controls-haptic-feedback">
+       <span>Haptic feedback on touch buttons &amp; D-Pad (mobile vibration)</span>
+       <input id="controls-haptic-feedback" type="checkbox" checked>
       </label>
       <label class="hub-slider-field" for="controls-deadzone">
        <span>Stick Deadzone <strong id="controls-deadzone-val" class="hub-mono">18%</strong></span>
@@ -759,6 +798,7 @@
     <label class="lp-setting-row" for="game-renderer"><span>Core renderer</span><select id="game-renderer"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label>
     <label class="lp-setting-toggle" for="game-vsync"><span>VSync</span><input id="game-vsync" type="checkbox"></label>
     <label class="lp-setting-toggle" for="game-fps"><span>Core FPS overlay</span><input id="game-fps" type="checkbox"></label>
+    <label class="lp-setting-row" for="game-perf-hud"><span>Performance HUD</span><select id="game-perf-hud"><option value="compact">Compact (FPS · ms · Hz)</option><option value="detailed">Detailed (+ 1% Low · Drops · Pass)</option><option value="off">Hidden</option></select></label>
     <label class="lp-setting-row" for="game-upscale-filter"><span>Canvas scaling filter</span><select id="game-upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label>
     <label class="lp-setting-row" for="game-display-scale"><span>Display size</span><select id="game-display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label>
     <label class="lp-setting-row" for="game-aspect-ratio"><span>Aspect ratio</span><select id="game-aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label>

@@ -1287,6 +1287,14 @@ svg {
   gap: 6px;
 }
 
+.hub-upscaler-sysbar {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
 .hub-upscaler-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
@@ -1460,10 +1468,28 @@ svg {
 }
 
 .lp-perf-ft strong,
-.lp-perf-game strong {
+.lp-perf-game strong,
+.lp-perf-stat strong {
   font-size: 12px;
   font-weight: 700;
   color: #d7e2f4;
+}
+
+.lp-perf-stat small {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(212, 220, 235, 0.72);
+  letter-spacing: 0.05em;
+}
+
+.lp-perf-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lp-perf-detail[hidden] {
+  display: none !important;
 }
 
 .lp-perf-hz {
@@ -1480,7 +1506,10 @@ svg {
 
 @media (max-width: 560px) {
   .lp-perf-pill {
-    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: calc(100vw - 24px);
+    gap: 5px;
     padding: 4px 9px;
     font-size: 11px;
   }

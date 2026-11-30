@@ -73,23 +73,83 @@
   const DEFAULT_CONFIG = {
     preset: 'arcade-hdr',
     ...PRESETS['arcade-hdr'],
-    fpsBoost: false
+    fpsBoost: false,
+    smoothStrength: 65,
+    dprCap: 'native',
+    perfHudMode: 'compact',
+    autoSystemPresets: true
   };
 
-  function readConfig() {
+  const VISUAL_KEYS = ['preset', 'pipeline', 'shader', 'hdrMode', 'hdrPeak', 'sharpness', 'vibrance', 'scanlines', 'contrast', 'brightness'];
+  const GLOBAL_KEYS = ['fpsBoost', 'smoothStrength', 'dprCap', 'perfHudMode', 'autoSystemPresets'];
+
+  const SYSTEM_DEFAULT_PRESETS = {
+    nes: 'crt-trinitron',
+    snes: 'crt-trinitron',
+    segaMD: 'crt-trinitron',
+    segaMS: 'crt-trinitron',
+    segaCD: 'crt-trinitron',
+    sega32x: 'crt-trinitron',
+    segaSaturn: 'crt-trinitron',
+    pce: 'crt-trinitron',
+    pcfx: 'crt-trinitron',
+    psx: 'crt-trinitron',
+    n64: 'crt-trinitron',
+    atari2600: 'crt-trinitron',
+    atari5200: 'crt-trinitron',
+    atari7800: 'crt-trinitron',
+    coleco: 'crt-trinitron',
+    arcade: 'crt-trinitron',
+    mame: 'crt-trinitron',
+    fbneo: 'crt-trinitron',
+    '3do': 'crt-trinitron',
+    jaguar: 'crt-trinitron',
+    gb: 'pixel-raw',
+    gbc: 'pixel-raw',
+    gba: 'pixel-raw',
+    nds: 'pixel-raw',
+    psp: 'pixel-raw',
+    lynx: 'pixel-raw',
+    ngp: 'pixel-raw',
+    ws: 'pixel-raw',
+    vb: 'pixel-raw',
+    segaGG: 'pixel-raw'
+  };
+
+  function pickKeys(obj, keys) {
+    const out = {};
+    for (const k of keys) {
+      if (obj && obj[k] !== undefined) out[k] = obj[k];
+    }
+    return out;
+  }
+
+  function readStore() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_CONFIG };
+      if (!raw) return { global: { ...DEFAULT_CONFIG }, systemPresets: {} };
       const parsed = JSON.parse(raw);
-      return { ...DEFAULT_CONFIG, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+      if (!parsed || typeof parsed !== 'object') return { global: { ...DEFAULT_CONFIG }, systemPresets: {} };
+      const sysMap = parsed.systemPresets && typeof parsed.systemPresets === 'object' && !Array.isArray(parsed.systemPresets)
+        ? { ...parsed.systemPresets }
+        : {};
+      const globalPart = parsed.global && typeof parsed.global === 'object' ? parsed.global : parsed;
+      return {
+        global: { ...DEFAULT_CONFIG, ...pickKeys(globalPart, [...VISUAL_KEYS, ...GLOBAL_KEYS]) },
+        systemPresets: sysMap
+      };
     } catch (e) {
-      return { ...DEFAULT_CONFIG };
+      return { global: { ...DEFAULT_CONFIG }, systemPresets: {} };
     }
   }
 
-  function writeConfig(cfg) {
+  function writeStore(store) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        ...store.global,
+        global: store.global,
+        systemPresets: store.systemPresets
+      }));
     } catch (e) {}
   }
 
@@ -323,10 +383,12 @@
         }
       }
 
-      // Single-fetch temporal smoothing when display refresh exceeds game frame rate
+      // Single-fetch motion-weighted temporal smoothing when display refresh exceeds game frame rate
       if (uPrevMix < 0.999) {
         vec3 prevColor = texture(uPrev, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
-        color = mix(prevColor, color, clamp(uPrevMix, 0.0, 1.0));
+        float lumDiff = abs(luma(color) - luma(prevColor));
+        float adaptiveMix = clamp(uPrevMix + smoothstep(0.18, 0.55, lumDiff) * (1.0 - uPrevMix) * 0.65, 0.0, 1.0);
+        color = mix(prevColor, color, adaptiveMix);
       }
 
       color = applyHDR(color, uv, uSrcSize, uHdrMode, uHdrPeak, uVibrance);
@@ -365,7 +427,9 @@
 
   class WebGL2Upscaler {
     constructor() {
-      this.config = readConfig();
+      this.store = readStore();
+      this.activeSystem = '';
+      this.config = { ...this.store.global };
       this.active = false;
       this.rafId = 0;
       this.hostCanvas = null;
@@ -389,7 +453,12 @@
       this.gameIntervalMs = 1000 / 60;
       this.lastFrameTimeMs = 16.7;
       this.avgFrameTimeMs = 16.7;
+      this.maxFrameTimeMs = 16.7;
       this.windowFrameTimes = [];
+      this.droppedFrames = 0;
+      this.droppedWarmup = 0;
+      this.onePercentLowFps = 0;
+      this.avgShaderPassMs = 0;
 
       // Resize/layout & DOM discovery caches
       this.boxWidth = 800;
@@ -420,6 +489,9 @@
         status: 'Idle',
         fps: 0,
         gameFps: 0,
+        onePercentLowFps: 0,
+        droppedFrames: 0,
+        shaderPassMs: 0,
         frameTimeMs: 0,
         maxFrameTimeMs: 0,
         displayHz: 60,
@@ -430,7 +502,8 @@
         scale: '1.0x',
         colorSpace: 'srgb',
         mode: 'native',
-        smoothingActive: false
+        smoothingActive: false,
+        perfHudMode: this.config.perfHudMode || 'compact'
       };
       this.listeners = new Set();
     }
@@ -455,6 +528,59 @@
       });
     }
 
+    resolveEffectiveConfig(system = this.activeSystem) {
+      const g = { ...DEFAULT_CONFIG, ...this.store.global };
+      if (!system || !g.autoSystemPresets) return g;
+      const saved = this.store.systemPresets?.[system];
+      if (saved && typeof saved === 'object') {
+        if (saved.preset && PRESETS[saved.preset]) {
+          return { ...g, ...PRESETS[saved.preset], ...pickKeys(saved, VISUAL_KEYS) };
+        }
+        return { ...g, ...pickKeys(saved, VISUAL_KEYS) };
+      }
+      const recPreset = SYSTEM_DEFAULT_PRESETS[system];
+      if (recPreset && PRESETS[recPreset]) {
+        return { ...g, ...PRESETS[recPreset], preset: recPreset };
+      }
+      return g;
+    }
+
+    getSystemProfileInfo() {
+      const sys = this.activeSystem;
+      if (!sys) return { system: '', autoEnabled: Boolean(this.config.autoSystemPresets), source: 'global' };
+      if (!this.config.autoSystemPresets) return { system: sys, autoEnabled: false, source: 'global' };
+      if (this.store.systemPresets?.[sys]) return { system: sys, autoEnabled: true, source: 'saved' };
+      if (SYSTEM_DEFAULT_PRESETS[sys]) return { system: sys, autoEnabled: true, source: 'recommended' };
+      return { system: sys, autoEnabled: true, source: 'global' };
+    }
+
+    setActiveSystem(system) {
+      const nextSys = String(system || '').trim();
+      this.activeSystem = nextSys;
+      this.config = this.resolveEffectiveConfig(nextSys);
+      this.needsRedraw = true;
+      this.lastLayoutKey = '';
+      this.lastCssStateKey = '';
+      this.syncCaptureFlagToIframe();
+      this.applyCssFilterFallback(true);
+      return this.getConfig();
+    }
+
+    resetSystemPreset(system = this.activeSystem) {
+      const target = String(system || '').trim();
+      if (target && this.store.systemPresets?.[target]) {
+        delete this.store.systemPresets[target];
+        writeStore(this.store);
+      }
+      this.config = this.resolveEffectiveConfig(this.activeSystem);
+      this.needsRedraw = true;
+      this.lastLayoutKey = '';
+      this.lastCssStateKey = '';
+      this.syncCaptureFlagToIframe();
+      this.applyCssFilterFallback(true);
+      return this.getConfig();
+    }
+
     getConfig() {
       return { ...this.config };
     }
@@ -465,20 +591,47 @@
 
     updateConfig(patch) {
       const previousBoost = Boolean(this.config.fpsBoost);
-      if (patch.preset && PRESETS[patch.preset]) {
-        this.config = { ...this.config, ...PRESETS[patch.preset], preset: patch.preset };
-      } else {
-        this.config = { ...this.config, ...patch };
-        const onlyBoost = Object.keys(patch).length > 0 && Object.keys(patch).every(key => key === 'fpsBoost');
-        if (!patch.preset && !onlyBoost) this.config.preset = 'custom';
+      const prevPerfHudMode = this.config.perfHudMode;
+      const patchKeys = Object.keys(patch || {});
+      const hasVisualChange = Boolean(patch.preset) || patchKeys.some(k => VISUAL_KEYS.includes(k));
+
+      // Apply global performance/HUD/system-auto flags
+      for (const gk of GLOBAL_KEYS) {
+        if (patch[gk] !== undefined) {
+          this.store.global[gk] = patch[gk];
+        }
       }
+
+      if (hasVisualChange) {
+        const baseVisual = this.activeSystem && this.store.global.autoSystemPresets
+          ? pickKeys(this.resolveEffectiveConfig(this.activeSystem), VISUAL_KEYS)
+          : pickKeys(this.store.global, VISUAL_KEYS);
+
+        let nextVisual;
+        if (patch.preset && PRESETS[patch.preset]) {
+          nextVisual = { ...baseVisual, ...PRESETS[patch.preset], preset: patch.preset };
+        } else {
+          nextVisual = { ...baseVisual, ...pickKeys(patch, VISUAL_KEYS), preset: 'custom' };
+        }
+
+        if (this.activeSystem && this.store.global.autoSystemPresets) {
+          this.store.systemPresets[this.activeSystem] = nextVisual;
+        } else {
+          Object.assign(this.store.global, nextVisual);
+        }
+      }
+
+      this.config = this.resolveEffectiveConfig(this.activeSystem);
       if (previousBoost !== Boolean(this.config.fpsBoost)) this.resetFrameHistory();
       this.needsRedraw = true;
       this.lastLayoutKey = '';
       this.lastCssStateKey = '';
-      writeConfig(this.config);
+      writeStore(this.store);
       this.syncCaptureFlagToIframe();
       this.applyCssFilterFallback(true);
+      if (prevPerfHudMode !== this.config.perfHudMode) {
+        this.emitTelemetry({ perfHudMode: this.config.perfHudMode }, true);
+      }
       return this.getConfig();
     }
 
@@ -597,6 +750,7 @@
       this.gameIntervalMs = 1000 / 60;
       this.needsRedraw = true;
       this.lastRenderedMix = 1;
+      this.droppedWarmup = 0;
     }
 
     measurePlayerBox() {
@@ -751,6 +905,10 @@
       this.frameCount = 0;
       this.gameFrameDelta = 0;
       this.windowFrameTimes.length = 0;
+      this.droppedFrames = 0;
+      this.droppedWarmup = 0;
+      this.onePercentLowFps = 0;
+      this.avgShaderPassMs = 0;
       this.measuredFps = 0;
       this.measuredGameFps = 0;
       this.lastTelemetryEmitAt = 0;
@@ -791,6 +949,9 @@
         status: 'Standby',
         fps: 0,
         gameFps: 0,
+        onePercentLowFps: 0,
+        droppedFrames: 0,
+        shaderPassMs: 0,
         frameTimeMs: 0,
         maxFrameTimeMs: 0,
         sourceWidth: 0,
@@ -799,19 +960,24 @@
         outputHeight: 0,
         scale: '1.0x',
         mode: 'native',
-        smoothingActive: false
+        smoothingActive: false,
+        perfHudMode: this.config.perfHudMode || 'compact'
       }, true);
     }
 
     updateMetrics(now, src) {
       this.frameCount++;
+      this.droppedWarmup++;
       if (this.prevTickAt > 0) {
         const dt = now - this.prevTickAt;
         if (dt > 1 && dt < 250) {
           this.lastFrameTimeMs = dt;
+          if (this.droppedWarmup > 15 && dt > this.displayIntervalMs * 1.65) {
+            this.droppedFrames += Math.max(1, Math.round(dt / Math.max(4, this.displayIntervalMs)) - 1);
+          }
           this.displayIntervalMs = this.displayIntervalMs * 0.9 + dt * 0.1;
           this.windowFrameTimes.push(dt);
-          if (this.windowFrameTimes.length > 180) this.windowFrameTimes.shift();
+          if (this.windowFrameTimes.length > 300) this.windowFrameTimes.shift();
         }
       }
       this.prevTickAt = now;
@@ -821,7 +987,6 @@
         if (this.lastSeqForFps < 0) {
           this.lastSeqForFps = seq;
         } else if (seq !== this.lastSeqForFps) {
-          // Count unique rendered frames (clamp spike if multiple draws occurred in single frame)
           this.gameFrameDelta++;
           this.lastSeqForFps = seq;
         }
@@ -842,9 +1007,17 @@
           }
           this.avgFrameTimeMs = sum / samples.length;
           this.maxFrameTimeMs = maxDt;
+
+          const sortedDesc = samples.slice().sort((a, b) => b - a);
+          const lowCount = Math.max(1, Math.ceil(sortedDesc.length * 0.01));
+          let lowSum = 0;
+          for (let j = 0; j < lowCount; j++) lowSum += sortedDesc[j];
+          const slowAvg = lowSum / lowCount;
+          this.onePercentLowFps = slowAvg > 0 ? Math.max(1, Math.round(1000 / slowAvg)) : this.measuredFps;
         } else {
           this.avgFrameTimeMs = this.displayIntervalMs;
           this.maxFrameTimeMs = this.displayIntervalMs;
+          this.onePercentLowFps = this.measuredFps;
         }
 
         this.frameCount = 0;
@@ -873,10 +1046,14 @@
       if (this.config.pipeline === 'native') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
+        this.avgShaderPassMs = 0;
         this.emitTelemetry({
           status: 'Native Renderer',
           fps: this.measuredFps,
           gameFps: this.measuredGameFps,
+          onePercentLowFps: this.onePercentLowFps,
+          droppedFrames: this.droppedFrames,
+          shaderPassMs: 0,
           frameTimeMs: this.avgFrameTimeMs,
           maxFrameTimeMs: this.maxFrameTimeMs,
           displayHz,
@@ -886,7 +1063,8 @@
           outputHeight: src?.clientHeight || this.iframe?.clientHeight || 0,
           scale: '1.0x',
           mode: 'native',
-          smoothingActive: false
+          smoothingActive: false,
+          perfHudMode: this.config.perfHudMode || 'compact'
         });
         return;
       }
@@ -894,10 +1072,14 @@
       if (!src || !this.gl || this.tainted || this.config.pipeline === 'svg-fallback') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
+        this.avgShaderPassMs = 0;
         this.emitTelemetry({
           status: this.tainted ? 'SVG HDR Fallback (Protected)' : src ? 'SVG HDR Filter' : 'Waiting for frame…',
           fps: this.measuredFps,
           gameFps: this.measuredGameFps,
+          onePercentLowFps: this.onePercentLowFps,
+          droppedFrames: this.droppedFrames,
+          shaderPassMs: 0,
           frameTimeMs: this.avgFrameTimeMs,
           maxFrameTimeMs: this.maxFrameTimeMs,
           displayHz,
@@ -907,7 +1089,8 @@
           outputHeight: this.iframe?.clientHeight || 0,
           scale: '1.0x',
           mode: 'svg-fallback',
-          smoothingActive: false
+          smoothingActive: false,
+          perfHudMode: this.config.perfHudMode || 'compact'
         });
         return;
       }
@@ -933,7 +1116,7 @@
       }
 
       const rect = this.computeTargetRect(src.width, src.height);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = this.config.dprCap === '1x' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       const backingW = Math.max(1, Math.round(rect.w * dpr));
       const backingH = Math.max(1, Math.round(rect.h * dpr));
       const layoutKey = `${rect.x}|${rect.y}|${rect.w}|${rect.h}|${backingW}|${backingH}`;
@@ -960,8 +1143,11 @@
       const isNewFrame = hasSeq
         ? (src.__rtFrameSeq !== this.lastSrcSeq || this.framesUploaded === 0)
         : true;
+      const passStart = performance.now();
+      let didPassWork = false;
 
       if (isNewFrame) {
+        didPassWork = true;
         if (hasSeq) this.lastSrcSeq = src.__rtFrameSeq;
         if (this.lastNewAt > 0) {
           const gDt = now - this.lastNewAt;
@@ -1008,17 +1194,20 @@
         }
       }
 
-      // Apply temporal smoothing ONLY when display refresh truly exceeds game render rate (e.g. 60fps->90/120Hz or 30fps->60/90/120Hz)
-      const refreshExceedsGame = boost && this.framesUploaded >= 2 && (this.gameIntervalMs > this.displayIntervalMs * 1.15);
+      // Apply motion-weighted temporal smoothing ONLY when display refresh exceeds game render rate & strength > 0
+      const strength = Math.max(0, Math.min(1, Number(this.config.smoothStrength ?? 65) / 100));
+      const refreshExceedsGame = boost && strength > 0.01 && this.framesUploaded >= 2 && (this.gameIntervalMs > this.displayIntervalMs * 1.15);
       let frameMix = 1.0;
       if (refreshExceedsGame) {
         const span = Math.max(6, this.gameIntervalMs - this.displayIntervalMs * 0.45);
         const progress = Math.min(1, Math.max(0, (now - this.lastNewAt) / span));
-        frameMix = 0.45 + 0.55 * progress;
+        const startWeight = 1.0 - 0.65 * strength;
+        frameMix = startWeight + (1.0 - startWeight) * progress;
       }
 
       const mixChanged = Math.abs(frameMix - this.lastRenderedMix) > 0.004;
       if (this.needsRedraw || mixChanged) {
+        didPassWork = true;
         this.needsRedraw = false;
         this.lastRenderedMix = frameMix;
 
@@ -1052,11 +1241,19 @@
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
 
+      if (didPassWork) {
+        const passDt = performance.now() - passStart;
+        this.avgShaderPassMs = this.avgShaderPassMs > 0 ? (this.avgShaderPassMs * 0.8 + passDt * 0.2) : passDt;
+      }
+
       const scaleFactor = (backingW / Math.max(1, src.width)).toFixed(1) + 'x';
       this.emitTelemetry({
         status: refreshExceedsGame ? `WebGL2 GPU · ${displayHz}Hz Frame Smoothing` : 'WebGL2 GPU Active',
         fps: this.measuredFps,
         gameFps: this.measuredGameFps,
+        onePercentLowFps: this.onePercentLowFps,
+        droppedFrames: this.droppedFrames,
+        shaderPassMs: this.avgShaderPassMs,
         frameTimeMs: this.avgFrameTimeMs,
         maxFrameTimeMs: this.maxFrameTimeMs,
         displayHz,
@@ -1066,7 +1263,8 @@
         outputHeight: backingH,
         scale: scaleFactor,
         mode: 'webgl2',
-        smoothingActive: refreshExceedsGame
+        smoothingActive: refreshExceedsGame,
+        perfHudMode: this.config.perfHudMode || 'compact'
       });
     }
   }

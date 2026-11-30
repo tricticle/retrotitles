@@ -722,19 +722,29 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
   };
 
   const CM = window.__retrotitlesControls;
-  const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18, touchOnlyMode: false };
+  const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18, touchOnlyMode: false, hapticFeedback: true };
   const initialEjsOpts = emulatorOptions(system);
   const initialTouchOverlay = initialEjsOpts['virtual-gamepad'] === 'enabled';
   const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
   const ejsControls = CM ? applyTouchOnlyToEjsControls(CM.buildEjsDefaultControls(controlMappings, activeControlScope, system), prefs.touchOnlyMode) : null;
   const ejsVirtualGamepad = CM ? CM.buildEjsVirtualGamepadSettings(system, prefs.movementMode) : null;
   const ejsBridgeTable = CM && !prefs.touchOnlyMode ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, system, prefs) : {};
-  const ejsExtraFn = function (initialBridge, initialTouchOnlyMode, initialTouchOverlayActive, initialMoveMode, initialDeadzone) {
+  const ejsExtraFn = function (initialBridge, initialTouchOnlyMode, initialTouchOverlayActive, initialMoveMode, initialDeadzone, initialHaptic) {
     let bridge = initialBridge || {};
     let touchOnlyMode = Boolean(initialTouchOnlyMode);
     let touchOverlayActive = Boolean(initialTouchOverlayActive);
     let currentMoveMode = initialMoveMode || 'both';
     let analogDeadzone = Math.max(0.05, Math.min(0.45, Number(initialDeadzone) || 0.18));
+    let hapticEnabled = initialHaptic !== false;
+    let lastHapticAt = 0;
+    let lastTouchActivityAt = 0;
+    const pulseHaptic = (ms = 10) => {
+      if (!hapticEnabled || !isEjsOverlayVisible()) return;
+      const now = Date.now();
+      if (now - lastHapticAt < 12) return;
+      lastHapticAt = now;
+      try { if (typeof navigator?.vibrate === 'function') navigator.vibrate(ms); } catch (err) {}
+    };
     const originalGetGamepads = navigator.getGamepads?.bind(navigator);
     const applyGamepadMode = () => {
       if (!originalGetGamepads) return;
@@ -772,9 +782,12 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
         if (event.type === 'pointerdown') {
           if (isAllowedEjsTouchTarget(event.target)) {
             activeControlPointerIds.add(event.pointerId);
+            lastTouchActivityAt = Date.now();
+            if (event.target?.closest?.('.ejs_virtualGamepad_button, .b_dpad, .ejs_dpad_main')) pulseHaptic(10);
             return;
           }
         } else if (activeControlPointerIds.has(event.pointerId)) {
+          lastTouchActivityAt = Date.now();
           if (event.type === 'pointerup' || event.type === 'pointercancel') activeControlPointerIds.delete(event.pointerId);
           return;
         }
@@ -788,6 +801,8 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
         if (event.type === 'touchstart') {
           if (isAllowedEjsTouchTarget(event.target)) {
             for (let i = 0; i < changed.length; i++) activeControlTouchIds.add(changed[i].identifier);
+            lastTouchActivityAt = Date.now();
+            if (event.target?.closest?.('.ejs_virtualGamepad_button, .b_dpad, .ejs_dpad_main')) pulseHaptic(10);
             return;
           }
           lastBlockedTouchAt = Date.now();
@@ -800,6 +815,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
           const id = changed[i].identifier;
           if (activeControlTouchIds.has(id)) {
             hasActiveControlTouch = true;
+            lastTouchActivityAt = Date.now();
             if (event.type === 'touchend' || event.type === 'touchcancel') activeControlTouchIds.delete(id);
           }
         }
@@ -833,6 +849,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     syncTouchShieldAttr();
 
     let rawAnalogX = 0, rawAnalogY = 0;
+    const prevDpadSim = {};
     const patchEmulatorRuntime = () => {
       const emu = window.EJS_emulator;
       if (!emu) return false;
@@ -844,6 +861,13 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
       if (emu.gameManager && typeof emu.gameManager.simulateInput === 'function' && !emu.gameManager.simulateInput.__rtDzWrapped) {
         const origSim = emu.gameManager.simulateInput.bind(emu.gameManager);
         const wrappedSim = function (player, index, value) {
+          if (player === 0 && index >= 4 && index <= 7) {
+            const active = Boolean(value);
+            if (active && !prevDpadSim[index] && (Date.now() - lastTouchActivityAt < 250)) {
+              pulseHaptic(10);
+            }
+            prevDpadSim[index] = active;
+          }
           if (player === 0 && (index >= 16 && index <= 19) && value > 0 && value < 0x7fff) {
             if (index === 16) rawAnalogX = value / 0x7fff;
             else if (index === 17) rawAnalogX = -(value / 0x7fff);
@@ -937,6 +961,9 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
       if (typeof ev.data.prefs?.deadzone === 'number') {
         analogDeadzone = Math.max(0.05, Math.min(0.45, ev.data.prefs.deadzone));
       }
+      if (typeof ev.data.prefs?.hapticFeedback === 'boolean') {
+        hapticEnabled = ev.data.prefs.hapticFeedback;
+      }
       const nextMoveMode = ev.data.prefs?.movementMode;
       const emu = window.EJS_emulator;
       if (nextMoveMode) {
@@ -1006,7 +1033,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     '.ejs_virtualGamepad_right .b_r,.ejs_virtualGamepad_top .b_r{top:-140px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
     '}';
 
-  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
+  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
 }
 
 async function prepareRom(source, system, title, streamed, loadId) {
@@ -1120,12 +1147,20 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   if (window.__grcLoader) return; window.__grcLoader = true;
   var SPECS = keySpecsTable || {};
   var DEF_FULL = initialDefaults || {};
-  var prefs = Object.assign({ movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 }, initialPrefs || {});
+  var prefs = Object.assign({ movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 }, initialPrefs || {});
   var scopeName = scope || 'default';
   var map = {};
   var MIRROR_MAP = { l_up: 'up', l_down: 'down', l_left: 'left', l_right: 'right', up: 'l_up', down: 'l_down', left: 'l_left', right: 'l_right' };
   var VIRTUAL_PAD_ID = 'RetroTitles Virtual Joystick (STANDARD GAMEPAD)';
   var touchOverlayEnabled = Boolean(initialTouchVisible);
+  var lastHapticAt = 0;
+  function pulseHaptic(ms) {
+    if (!prefs.hapticFeedback || !touchOverlayEnabled) return;
+    var now = Date.now();
+    if (now - lastHapticAt < 12) return;
+    lastHapticAt = now;
+    try { if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(ms || 10); } catch (err) {}
+  }
 
   function cloneFullMap(src) {
     var out = {};
@@ -1371,7 +1406,6 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     syncMirroredVBtn(a, true);
     updateStickAxesFromDigital();
     if (silentKey) return;
-    try { navigator.vibrate && navigator.vibrate(7); } catch (e) {}
     var keys = resolveOutputKeysForAction(a, skipMirror);
     keys.forEach(function (k) {
       var count = keyPresses[k] || 0;
@@ -1694,6 +1728,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     var stickKnob = document.createElement('div'); stickKnob.className = 'grstick-knob'; stickEl.appendChild(stickKnob);
 
     var stickPointerId = null;
+    var stickWasMoving = false;
     function moveStick(ev) {
       var rect = stickEl.getBoundingClientRect();
       var cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
@@ -1708,9 +1743,14 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       var mag = Math.hypot(nx, ny);
       if (mag < dz || mag === 0) {
         vAxes[0] = 0; vAxes[1] = 0;
+        stickWasMoving = false;
         stickEl.classList.remove('is-moving');
         setPointerActions('stick:' + ev.pointerId, []);
         return;
+      }
+      if (!stickWasMoving) {
+        stickWasMoving = true;
+        pulseHaptic(10);
       }
       var scaled = Math.min(1, (mag - dz) / (1 - dz));
       vAxes[0] = Math.max(-1, Math.min(1, (nx / mag) * scaled));
@@ -1726,6 +1766,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     function endStick(ev) {
       if (stickPointerId === null || ev.pointerId !== stickPointerId) return;
       stickPointerId = null;
+      stickWasMoving = false;
       stickPointerActive = false;
       stickEl.classList.remove('is-moving');
       vAxes[0] = 0; vAxes[1] = 0;
@@ -1764,6 +1805,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     base.appendChild(cross);
 
     var padPointerId = null;
+    var prevPadDirs = [];
     function mvPad(ev) {
       var rect = base.getBoundingClientRect(), cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
       var dx = ev.clientX - cx, dy = ev.clientY - cy, radius = rect.width * 0.48, threshold = radius * 0.28, actions = [];
@@ -1771,12 +1813,16 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       if (dx > threshold) actions.push('right');
       if (dy < -threshold) actions.push('up');
       if (dy > threshold) actions.push('down');
+      var dirAdded = actions.some(function (dir) { return prevPadDirs.indexOf(dir) === -1; });
+      if (dirAdded) pulseHaptic(10);
+      prevPadDirs = actions.slice();
       Object.keys(arms).forEach(function (d) { arms[d].classList.toggle('on', actions.indexOf(d) > -1); });
       setPointerActions('pad:' + ev.pointerId, actions);
     }
     function endPad(ev) {
       if (padPointerId === null || ev.pointerId !== padPointerId) return;
       padPointerId = null;
+      prevPadDirs = [];
       Object.keys(arms).forEach(function (d) { arms[d].classList.remove('on'); });
       releasePointer('pad:' + ev.pointerId);
     }
@@ -1805,6 +1851,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       button.addEventListener('pointerdown', function (e) {
         if (layoutMode) { beginDrag(button, action, e); return; }
         e.preventDefault();
+        if (!activePointers.size) pulseHaptic(10);
         activePointers.add(e.pointerId);
         try { button.setPointerCapture(e.pointerId); } catch (err) {}
         button.classList.add('on');
@@ -2050,7 +2097,7 @@ const addCtl = (h, includeControls = true, controlScope = 'default', fallbackSco
   const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ')</script>';
   const CM = window.__retrotitlesControls;
   const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
-  const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, deadzone: 0.18 };
+  const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 };
   const specsTable = CM ? CM.buildKeyboardLookupForSpecs() : {};
   const defFull = CM ? CM.PRESETS.default.bindings : {};
   const configuredLayout = Object.prototype.hasOwnProperty.call(controlLayouts, controlScope) ? { ...(controlLayouts[controlScope] || {}) } : { ...(controlLayouts.default || {}), ...(controlLayouts[fallbackScope] || {}) };
@@ -2112,6 +2159,7 @@ function createGameObjectURL(blob) { const url = URL.createObjectURL(blob); game
 
 function cleanupGame() {
   window.__retrotitlesUpscaler?.detach?.();
+  window.__retrotitlesUpscaler?.setActiveSystem?.('');
   if (activeRom) {
     try { $('fr').contentWindow?.__rtCleanup?.(); } catch (error) {}
   }
@@ -2126,6 +2174,7 @@ function cleanupGame() {
   $('player')?.classList.remove('has-top-touch-hud');
   $('save-manager').hidden = true;
   $('ctl').hidden = true;
+  syncUpscalerUI();
   syncPlayEmpty();
 }
 
@@ -2264,6 +2313,7 @@ function syncMovementModeUI() {
   if ($('touch-controls-toggle')) $('touch-controls-toggle').checked = touchControlsEnabled;
   if ($('controls-mirror-stick')) $('controls-mirror-stick').checked = Boolean(inputPrefs.mirrorStickAndDpad);
   if ($('controls-touch-only')) $('controls-touch-only').checked = Boolean(inputPrefs.touchOnlyMode);
+  if ($('controls-haptic-feedback')) $('controls-haptic-feedback').checked = inputPrefs.hapticFeedback !== false;
   if ($('controls-bridge-input')) {
     $('controls-bridge-input').checked = !inputPrefs.touchOnlyMode && Boolean(inputPrefs.bridgePhysicalInput);
     $('controls-bridge-input').disabled = Boolean(inputPrefs.touchOnlyMode);
@@ -2728,6 +2778,11 @@ $('controls-virtual-gamepad')?.addEventListener('change', () => {
   inputPrefs = CM.savePrefs({ joystickAsAnalogGamepad: $('controls-virtual-gamepad').checked });
   broadcastLiveControls();
 });
+$('controls-haptic-feedback')?.addEventListener('change', () => {
+  if (!CM) return;
+  inputPrefs = CM.savePrefs({ hapticFeedback: $('controls-haptic-feedback').checked });
+  broadcastLiveControls();
+});
 $('controls-deadzone')?.addEventListener('input', () => {
   if (!CM) return;
   const val = Number($('controls-deadzone').value) / 100;
@@ -2833,6 +2888,13 @@ syncMovementModeUI();
 renderKeyboardMappings();
 
 /* ==================== UPSCALER & AUTO-HDR DRAWER WIRING ==================== */
+function formatSystemName(system) {
+  if (!system) return '';
+  if (system === 'html5' || system === 'browser') return 'HTML5 / Browser';
+  const opt = Array.from($('core-select')?.options || []).find(o => o.value === system);
+  return opt?.textContent || system.toUpperCase();
+}
+
 function syncUpscalerUI() {
   const up = window.__retrotitlesUpscaler;
   if (!up) return;
@@ -2840,12 +2902,36 @@ function syncUpscalerUI() {
   if ($('up-pipeline')) $('up-pipeline').value = cfg.pipeline;
   if ($('up-shader')) $('up-shader').value = cfg.shader;
   if ($('up-fps-boost')) $('up-fps-boost').checked = Boolean(cfg.fpsBoost);
+  if ($('up-smooth-strength')) {
+    const s = Number(cfg.smoothStrength ?? 65);
+    $('up-smooth-strength').value = String(s);
+    $('up-smooth-strength').disabled = !cfg.fpsBoost;
+    if ($('up-smooth-strength-val')) $('up-smooth-strength-val').textContent = s + '%';
+  }
+  if ($('up-dpr-cap')) $('up-dpr-cap').value = cfg.dprCap || 'native';
+  if ($('up-perf-hud')) $('up-perf-hud').value = cfg.perfHudMode || 'compact';
+  if ($('game-perf-hud')) $('game-perf-hud').value = cfg.perfHudMode || 'compact';
+  if ($('up-auto-system-presets')) $('up-auto-system-presets').checked = cfg.autoSystemPresets !== false;
   if ($('up-hdr-mode')) $('up-hdr-mode').value = cfg.hdrMode;
   if ($('up-hdr-peak')) { $('up-hdr-peak').value = String(cfg.hdrPeak); $('up-hdr-peak-val').textContent = cfg.hdrPeak + '%'; }
   if ($('up-sharpness')) { $('up-sharpness').value = String(cfg.sharpness); $('up-sharpness-val').textContent = cfg.sharpness + '%'; }
   if ($('up-vibrance')) { $('up-vibrance').value = String(cfg.vibrance); $('up-vibrance-val').textContent = cfg.vibrance + '%'; }
   if ($('up-scanlines')) { $('up-scanlines').value = String(cfg.scanlines); $('up-scanlines-val').textContent = cfg.scanlines + '%'; }
   if ($('up-contrast')) { $('up-contrast').value = String(cfg.contrast); $('up-contrast-val').textContent = cfg.contrast + '%'; }
+  const info = up.getSystemProfileInfo?.();
+  if ($('up-system-profile') && info) {
+    const sysName = info.system ? formatSystemName(info.system) : '';
+    $('up-system-profile').textContent = !info.system
+      ? 'Global preset'
+      : info.source === 'saved'
+        ? sysName + ' · Saved preset'
+        : info.source === 'recommended'
+          ? sysName + ' · Auto preset'
+          : sysName + ' · Global';
+  }
+  if ($('up-system-reset') && info) {
+    $('up-system-reset').hidden = !(info.system && info.source === 'saved');
+  }
   document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
     btn.setAttribute('aria-pressed', String(btn.dataset.upscalePreset === cfg.preset));
   });
@@ -2865,6 +2951,11 @@ document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
   });
 });
 
+$('up-system-reset')?.addEventListener('click', () => {
+  window.__retrotitlesUpscaler?.resetSystemPreset();
+  syncUpscalerUI();
+});
+
 [
   ['up-pipeline', 'pipeline', 'value'],
   ['up-shader', 'shader', 'value'],
@@ -2873,9 +2964,15 @@ document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
   ['up-sharpness', 'sharpness', 'number'],
   ['up-vibrance', 'vibrance', 'number'],
   ['up-scanlines', 'scanlines', 'number'],
-  ['up-contrast', 'contrast', 'number']
+  ['up-contrast', 'contrast', 'number'],
+  ['up-smooth-strength', 'smoothStrength', 'number'],
+  ['up-dpr-cap', 'dprCap', 'value'],
+  ['up-perf-hud', 'perfHudMode', 'value']
 ].forEach(([id, key, type]) => {
-  $(id)?.addEventListener('input', event => {
+  const el = $(id);
+  if (!el) return;
+  const evtName = el.tagName === 'SELECT' ? 'change' : 'input';
+  el.addEventListener(evtName, event => {
     const val = type === 'number' ? Number(event.target.value) : event.target.value;
     window.__retrotitlesUpscaler?.updateConfig({ [key]: val });
     syncUpscalerUI();
@@ -2884,6 +2981,11 @@ document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
 
 $('up-fps-boost')?.addEventListener('change', event => {
   window.__retrotitlesUpscaler?.updateConfig({ fpsBoost: event.target.checked });
+  syncUpscalerUI();
+});
+
+$('up-auto-system-presets')?.addEventListener('change', event => {
+  window.__retrotitlesUpscaler?.updateConfig({ autoSystemPresets: event.target.checked });
   syncUpscalerUI();
 });
 
@@ -2897,27 +2999,43 @@ window.__retrotitlesUpscaler?.onTelemetry(t => {
     if (hud) hud.hidden = true;
     return;
   }
+  const hudMode = t.perfHudMode || window.__retrotitlesUpscaler?.getConfig?.().perfHudMode || 'compact';
   if (hud) {
-    hud.hidden = false;
-    const hz = Number(t.displayHz) || 60;
-    const fps = Number(t.fps || 0);
-    const ft = Number(t.frameTimeMs || 0);
-    const maxFt = Number(t.maxFrameTimeMs || ft);
-    const gameFps = Number(t.gameFps || 0);
-    const targetFt = 1000 / hz;
-    if ($('perf-hud-fps')) $('perf-hud-fps').textContent = fps > 0 ? String(fps) : '--';
-    if ($('perf-hud-ft')) $('perf-hud-ft').textContent = ft > 0 ? ft.toFixed(1) : '--.-';
-    if ($('perf-hud-hz')) $('perf-hud-hz').textContent = hz + 'Hz';
-    const hasGameFps = gameFps > 0 && Math.abs(gameFps - fps) > 2;
-    if ($('perf-hud-game-wrap')) $('perf-hud-game-wrap').hidden = !hasGameFps;
-    if ($('perf-hud-game-sep')) $('perf-hud-game-sep').hidden = !hasGameFps;
-    if ($('perf-hud-game') && hasGameFps) $('perf-hud-game').textContent = String(gameFps);
-    const tier = (fps > 0 && (fps < hz * 0.72 || maxFt > targetFt * 2.1))
-      ? 'drop'
-      : (fps > 0 && (fps < hz * 0.90 || maxFt > targetFt * 1.45))
-        ? 'warn'
-        : 'ok';
-    hud.dataset.tier = tier;
+    if (hudMode === 'off') {
+      hud.hidden = true;
+    } else {
+      hud.hidden = false;
+      hud.dataset.mode = hudMode === 'detailed' ? 'detailed' : 'compact';
+      const hz = Number(t.displayHz) || 60;
+      const fps = Number(t.fps || 0);
+      const ft = Number(t.frameTimeMs || 0);
+      const maxFt = Number(t.maxFrameTimeMs || ft);
+      const gameFps = Number(t.gameFps || 0);
+      const low1 = Number(t.onePercentLowFps || 0);
+      const drops = Number(t.droppedFrames || 0);
+      const passMs = Number(t.shaderPassMs || 0);
+      const targetFt = 1000 / hz;
+      if ($('perf-hud-fps')) $('perf-hud-fps').textContent = fps > 0 ? String(fps) : '--';
+      if ($('perf-hud-ft')) $('perf-hud-ft').textContent = ft > 0 ? ft.toFixed(1) : '--.-';
+      if ($('perf-hud-hz')) $('perf-hud-hz').textContent = hz + 'Hz';
+      const hasGameFps = gameFps > 0 && Math.abs(gameFps - fps) > 2;
+      if ($('perf-hud-game-wrap')) $('perf-hud-game-wrap').hidden = !hasGameFps;
+      if ($('perf-hud-game-sep')) $('perf-hud-game-sep').hidden = !hasGameFps;
+      if ($('perf-hud-game') && hasGameFps) $('perf-hud-game').textContent = String(gameFps);
+      const isDetailed = hudMode === 'detailed';
+      if ($('perf-hud-detail')) $('perf-hud-detail').hidden = !isDetailed;
+      if (isDetailed) {
+        if ($('perf-hud-low1')) $('perf-hud-low1').textContent = low1 > 0 ? String(low1) : '--';
+        if ($('perf-hud-drops')) $('perf-hud-drops').textContent = String(drops);
+        if ($('perf-hud-pass')) $('perf-hud-pass').textContent = t.mode === 'webgl2' ? passMs.toFixed(2) + 'ms' : '--';
+      }
+      const tier = (fps > 0 && (fps < hz * 0.72 || maxFt > targetFt * 2.1))
+        ? 'drop'
+        : (fps > 0 && (fps < hz * 0.90 || maxFt > targetFt * 1.45))
+          ? 'warn'
+          : 'ok';
+      hud.dataset.tier = tier;
+    }
   }
   if (!badge) return;
   const dims = t.sourceWidth && t.outputWidth ? `${t.sourceWidth}×${t.sourceHeight} → ${t.outputWidth}×${t.outputHeight} (${t.scale})` : '';
@@ -3420,6 +3538,7 @@ function syncGameSettings() {
   ['game-player-visual-filter', 'game-upscale-filter', 'game-display-scale', 'game-aspect-ratio', 'game-integer-scaling'].forEach(id => $(id).disabled = !active);
   $('game-vsync').checked = ready ? emulator.getSettingValue?.('vsync') !== 'disabled' : displaySettings.vsync !== false;
   $('game-fps').checked = ready ? emulator.getSettingValue?.('fps') === 'show' : Boolean(displaySettings.performanceOverlay);
+  if ($('game-perf-hud')) $('game-perf-hud').value = window.__retrotitlesUpscaler?.getConfig?.().perfHudMode || 'compact';
   $('game-renderer').value = displaySettings.renderer;
   $('game-player-visual-filter').value = displaySettings.playerVisualFilter;
   $('game-upscale-filter').value = displaySettings.upscaleFilter;
@@ -3523,6 +3642,9 @@ function restartCurrentGame() {
 
 function play() {
   resetTouchControls();
+  const currentSys = activeRom?.system || activeGameRecord?.system || 'html5';
+  window.__retrotitlesUpscaler?.setActiveSystem?.(currentSys);
+  syncUpscalerUI();
   const f = $('fr');
   f.onload = () => {
     const showControls = shouldShowTouchControls();
@@ -3563,6 +3685,10 @@ $('game-vsync').addEventListener('change', () => {
 $('game-fps').addEventListener('change', () => {
   displaySettings.performanceOverlay = $('game-fps').checked; persistDisplaySettings(); $('performance-overlay').checked = displaySettings.performanceOverlay;
   try { activeEmulatorInstance()?.changeSettingOption('fps', displaySettings.performanceOverlay ? 'show' : 'hide'); } catch (e) {}
+});
+$('game-perf-hud')?.addEventListener('change', () => {
+  window.__retrotitlesUpscaler?.updateConfig({ perfHudMode: $('game-perf-hud').value });
+  syncUpscalerUI();
 });
 $('game-player-visual-filter').addEventListener('change', () => setPlayerVisualFilter($('game-player-visual-filter').value));
 $('game-upscale-filter').addEventListener('change', () => {

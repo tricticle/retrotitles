@@ -57,6 +57,7 @@
     bridgePhysicalInput: true,
     joystickAsAnalogGamepad: true,
     touchOnlyMode: false,
+    hapticFeedback: true,
     deadzone: 0.18
   };
 
