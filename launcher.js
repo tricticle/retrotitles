@@ -768,12 +768,17 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
       try {
         if (emu.virtualGamepad) {
           emu.virtualGamepad.style.display = touchOverlayActive ? '' : 'none';
+          emu.virtualGamepad.style.opacity = '';
+          emu.virtualGamepad.style.pointerEvents = touchOverlayActive ? '' : 'none';
+          emu.virtualGamepad.setAttribute('aria-hidden', String(!touchOverlayActive));
         }
         if (typeof emu.toggleVirtualGamepad === 'function') {
           emu.toggleVirtualGamepad(touchOverlayActive);
         }
-        if (emu.settings && emu.settings['virtual-gamepad'] !== targetOpt) {
-          emu.changeSettingOption?.('virtual-gamepad', targetOpt, true);
+        if (emu.settings) emu.settings['virtual-gamepad'] = targetOpt;
+        if (emu.allSettings) emu.allSettings['virtual-gamepad'] = targetOpt;
+        if (typeof emu.changeSettingOption === 'function') {
+          emu.changeSettingOption('virtual-gamepad', targetOpt, false);
         }
       } catch (err) {}
     };
@@ -868,9 +873,22 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
       if (!emu) return false;
       if (emu.virtualGamepad && !emu.virtualGamepad.__rtObserved) {
         emu.virtualGamepad.__rtObserved = true;
+        let enforcingVg = false;
         new MutationObserver(() => {
-          if (!touchOverlayActive && emu.virtualGamepad.style.display !== 'none') {
-            emu.virtualGamepad.style.display = 'none';
+          if (enforcingVg || !emu.virtualGamepad) return;
+          enforcingVg = true;
+          try {
+            if (!touchOverlayActive) {
+              if (emu.virtualGamepad.style.display !== 'none') emu.virtualGamepad.style.display = 'none';
+              if (emu.virtualGamepad.style.pointerEvents !== 'none') emu.virtualGamepad.style.pointerEvents = 'none';
+            } else {
+              if (emu.virtualGamepad.style.display === 'none') emu.virtualGamepad.style.display = '';
+              if (emu.virtualGamepad.style.opacity === '0') emu.virtualGamepad.style.opacity = '';
+              if (emu.virtualGamepad.style.pointerEvents === 'none') emu.virtualGamepad.style.pointerEvents = '';
+            }
+            emu.virtualGamepad.setAttribute('aria-hidden', String(!touchOverlayActive));
+          } finally {
+            enforcingVg = false;
           }
           syncTouchShieldAttr();
         }).observe(emu.virtualGamepad, { attributes: true, attributeFilter: ['style'] });
@@ -998,15 +1016,14 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
         if (emu && ev.data.ejsVirtualGamepad && nextMoveMode !== currentMoveMode && typeof emu.setVirtualGamepad === 'function') {
           currentMoveMode = nextMoveMode;
           try {
-            const wasShown = Boolean(emu.virtualGamepad && emu.virtualGamepad.style.display !== 'none');
             emu.config.VirtualGamepadSettings = ev.data.ejsVirtualGamepad;
             emu.virtualGamepad?.remove();
             emu.elements?.menuToggle?.remove();
             emu.setVirtualGamepad();
-            emu.toggleVirtualGamepad?.(wasShown);
             if (emu.started && emu.elements?.menuToggle) emu.elements.menuToggle.style.display = '';
             emu.handleResize?.();
             patchEmulatorRuntime();
+            applyEjsVirtualGamepadVisibility();
           } catch (err) {}
         } else {
           currentMoveMode = nextMoveMode;
@@ -1732,10 +1749,10 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       '#grp{position:fixed;left:8px;right:8px;top:calc(46px + env(safe-area-inset-top,0px));width:auto;max-width:360px;margin:0 auto;max-height:calc(100vh - 58px);overflow:auto;padding:14px;border:1px solid rgba(232,236,242,.22);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.72);pointer-events:auto;display:none}' +
       '#grp,#grp *{touch-action:auto}#grp [data-title]{margin:0 0 10px;font-size:14px}#grp label{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:42px;margin:0;border-top:1px solid rgba(232,236,242,.08);font-size:12.5px}' +
       '#grp select,#grp button{min-height:36px;padding:0 10px;border:1px solid rgba(232,236,242,.18);border-radius:6px;background:#0e1015;color:#e8ecf2;font:inherit}#grp .gr-actions{display:flex;gap:8px;margin-top:12px}#grp .gr-actions button{flex:1;min-height:40px}';
-    document.head.appendChild(st);
+    (document.head || document.documentElement).appendChild(st);
     var layoutStyle = document.createElement('style');
     layoutStyle.textContent = '#grc.is-arranging:before{content:"Drag stick, d-pad, or buttons to reposition · tap Done when finished";position:fixed;z-index:0;top:calc(64px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:8px 13px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(14,16,21,.94);color:#e8ecf2;font:600 11px/1.3 system-ui,sans-serif;text-align:center;pointer-events:none}#grc.is-arranging .grb[data-control-key]{outline:2px dashed #f0b44c;outline-offset:3px;cursor:grab}#grc .gr-edit-done{position:fixed;z-index:2;font-size:12px;background:#f0b44c;color:#13161c;border-color:transparent}#grp .gr-arrange{display:flex;width:100%;min-height:36px;align-items:center;justify-content:center;margin:8px 0 0;padding:0 12px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(240,180,76,.14);color:#f0b44c;font:700 12px system-ui,sans-serif}#grp .gr-arrange-hint{margin:6px 0 10px;color:#8a94a6;font:11px/1.4 system-ui,sans-serif}';
-    document.head.appendChild(layoutStyle);
+    (document.head || document.documentElement).appendChild(layoutStyle);
 
     var root = document.createElement('div');
     root.id = 'grc';
@@ -2000,7 +2017,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     doneButton.classList.add('gr-edit-done');
     doneButton.addEventListener('click', function () { setLayoutMode(false); gear.focus(); });
 
-    applyLayout(); document.body.appendChild(root);
+    applyLayout(); (document.body || document.documentElement).appendChild(root);
     function vis(visible) {
       touchOverlayEnabled = Boolean(visible);
       syncShieldAttribute();
@@ -2050,14 +2067,15 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
         : (e.data === 'gr-show' ? true : e.data === 'gr-hide' ? false : !touchOverlayEnabled);
       touchOverlayEnabled = wantShow;
       syncShieldAttribute();
+      var existingRoot = document.getElementById('grc');
+      if (!existingRoot) window.__grc = false;
       if (!window.__grc) {
         if (!wantShow) return;
         createControls();
         return;
       }
-      var root = document.getElementById('grc');
-      if (root && wantShow && root.__grShow) root.__grShow();
-      else if (root && !wantShow && root.__grHide) root.__grHide();
+      if (existingRoot && wantShow && existingRoot.__grShow) existingRoot.__grShow();
+      else if (existingRoot && !wantShow && existingRoot.__grHide) existingRoot.__grHide();
     }
   });
   if (touchOverlayEnabled) createControls();
@@ -2296,20 +2314,27 @@ if (!controlMappings.default) {
   if (legacyMapping) { controlMappings.default = legacyMapping; writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings)); }
 }
 let controlsSystem = 'default', controlsRecord = null, controlsPlayer = 0, controlsCategory = 'all';
+if (readStoredValue('retrotitles-touch-default-v2', '') !== '1') {
+  writeStoredValue('retrotitles-touch-controls', 'false');
+  writeStoredValue('retrotitles-touch-default-v2', '1');
+}
 let touchControlsEnabled = readStoredValue('retrotitles-touch-controls', 'false') === 'true';
-let touchManuallyShown = false;
+let touchManuallyShown = touchControlsEnabled;
 let autoTouchOff = readStoredValue('retrotitles-auto-touch-off', 'true') !== 'false';
 let inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, touchOnlyMode: false, deadzone: 0.18 };
 const listPhysicalGamepads = () => {
   try {
-    return Array.from(navigator.getGamepads?.() || []).filter(g => Boolean(g) && g.connected !== false && !(CM?.isVirtualGamepad?.(g)));
+    return Array.from(navigator.getGamepads?.() || []).filter(g =>
+      Boolean(g) && g.connected !== false && !(CM?.isVirtualGamepad?.(g)) &&
+      ((g.buttons && g.buttons.length > 0) || (g.axes && g.axes.length > 0))
+    );
   } catch (error) {
     return [];
   }
 };
 const anyGamepad = () => listPhysicalGamepads().length > 0;
 const touchControlsBlockedByGamepad = () => !inputPrefs.touchOnlyMode && autoTouchOff && anyGamepad();
-const shouldShowTouchControls = () => !touchControlsBlockedByGamepad() && (inputPrefs.touchOnlyMode || touchManuallyShown || (touchControlsEnabled && hasTouchInput()));
+const shouldShowTouchControls = () => !touchControlsBlockedByGamepad() && (inputPrefs.touchOnlyMode || touchManuallyShown || touchControlsEnabled);
 let padLockedTouch = touchControlsBlockedByGamepad();
 let livePressedKeys = new Set();
 
@@ -2354,10 +2379,14 @@ function syncMovementModeUI() {
     $('controls-virtual-gamepad').checked = inputPrefs.touchOnlyMode || Boolean(inputPrefs.joystickAsAnalogGamepad);
     $('controls-virtual-gamepad').disabled = Boolean(inputPrefs.touchOnlyMode);
   }
-  if ($('touch-controls-toggle')) $('touch-controls-toggle').disabled = Boolean(inputPrefs.touchOnlyMode);
+  if ($('touch-controls-toggle')) {
+    $('touch-controls-toggle').checked = touchControlsEnabled;
+    $('touch-controls-toggle').disabled = Boolean(inputPrefs.touchOnlyMode);
+  }
   if ($('ctl')) {
-    $('ctl').disabled = Boolean(inputPrefs.touchOnlyMode);
-    $('ctl').setAttribute('aria-label', inputPrefs.touchOnlyMode ? 'Touch controls stay enabled in touchscreen-only mode' : 'Toggle screen touch controls');
+    const ctlLocked = Boolean(inputPrefs.touchOnlyMode) || touchControlsBlockedByGamepad();
+    $('ctl').disabled = ctlLocked;
+    $('ctl').setAttribute('aria-label', inputPrefs.touchOnlyMode ? 'Touch controls stay enabled in touchscreen-only mode' : touchControlsBlockedByGamepad() ? 'Touch controls disabled while a gamepad is connected' : 'Toggle screen touch controls');
   }
   const dzPct = Math.round((inputPrefs.deadzone || 0.18) * 100);
   if ($('controls-deadzone')) $('controls-deadzone').value = String(dzPct);
@@ -2469,12 +2498,13 @@ function stopGamepadVisualizer() {
 
 function setTouchControlsPreference(enabled, applyToCurrent = true) {
   const nextEnabled = inputPrefs.touchOnlyMode || Boolean(enabled);
-  touchManuallyShown = Boolean(enabled);
+  touchManuallyShown = nextEnabled;
   touchControlsEnabled = nextEnabled;
   const effective = nextEnabled && !touchControlsBlockedByGamepad();
-  $('touch-controls-toggle').checked = touchControlsEnabled;
-  $('game-touch-controls').checked = touchControlsEnabled;
+  if ($('touch-controls-toggle')) $('touch-controls-toggle').checked = touchControlsEnabled;
+  if ($('game-touch-controls')) $('game-touch-controls').checked = touchControlsEnabled;
   writeStoredValue('retrotitles-touch-controls', String(touchControlsEnabled));
+  writeStoredValue('retrotitles-touch-default-v2', '1');
   setTouchControlsActive(effective);
   if (!applyToCurrent || $('stage').style.display === 'none') return;
   const emulator = activeEmulatorInstance();
@@ -3459,18 +3489,43 @@ function show(open) {
 let touchControlsOn = false;
 function syncPlayTouchButton(active) {
   const button = $('play-touch-toggle');
+  if (!button) return;
   const locked = touchControlsBlockedByGamepad();
+  const touchOnly = Boolean(inputPrefs.touchOnlyMode);
   button.hidden = $('stage').style.display === 'none';
-  button.disabled = locked;
-  button.setAttribute('aria-pressed', String(!locked && Boolean(active)));
-  button.setAttribute('aria-label', locked ? 'Touch controls disabled while a gamepad is connected' : 'Toggle touch controls');
-  button.textContent = locked ? 'Touch controls locked by gamepad' : active ? 'Hide touch controls' : 'Show touch controls';
+  button.disabled = locked || touchOnly;
+  button.classList.toggle('lp-touch-active', !locked && Boolean(active || touchOnly));
+  button.setAttribute('aria-pressed', String(!locked && Boolean(active || touchOnly)));
+  button.setAttribute('aria-label', locked
+    ? 'Touch controls disabled while a gamepad is connected'
+    : touchOnly
+      ? 'Touch controls stay enabled in touchscreen-only mode'
+      : 'Toggle touch controls');
+  button.textContent = locked
+    ? 'Touch controls locked by gamepad'
+    : touchOnly
+      ? 'Touch controls stay on'
+      : active
+        ? 'Hide touch controls'
+        : 'Show touch controls';
 }
 function setTouchControlsActive(active) {
-  touchControlsOn = (inputPrefs.touchOnlyMode || Boolean(active)) && !touchControlsBlockedByGamepad();
-  $('ctl').setAttribute('aria-pressed', String(touchControlsOn));
-  $('ctl').classList.toggle('lp-touch-active', touchControlsOn);
-  $('ctl-label').textContent = inputPrefs.touchOnlyMode ? 'Touch controls stay on' : touchControlsOn ? 'Hide screen controls' : 'Show screen controls';
+  const locked = touchControlsBlockedByGamepad();
+  touchControlsOn = (inputPrefs.touchOnlyMode || Boolean(active)) && !locked;
+  if ($('ctl')) {
+    $('ctl').disabled = Boolean(inputPrefs.touchOnlyMode) || locked;
+    $('ctl').setAttribute('aria-pressed', String(touchControlsOn));
+    $('ctl').classList.toggle('lp-touch-active', touchControlsOn);
+  }
+  if ($('ctl-label')) {
+    $('ctl-label').textContent = locked
+      ? 'Touch controls locked by gamepad'
+      : inputPrefs.touchOnlyMode
+        ? 'Touch controls stay on'
+        : touchControlsOn
+          ? 'Hide screen controls'
+          : 'Show screen controls';
+  }
   $('player')?.classList.toggle('has-top-touch-hud', Boolean(touchControlsOn && customControlsAvailable));
   syncPlayTouchButton(touchControlsOn);
 }
@@ -3603,8 +3658,8 @@ function syncGameSettings() {
     $('game-mute').checked = media.every(element => element.muted);
     $('game-volume').value = String(Math.round(media[0].volume * 100));
   } else { $('game-mute').checked = false; $('game-volume').value = '50'; }
-  $('game-touch-controls').disabled = inputPrefs.touchOnlyMode || !active;
   const touchLocked = touchControlsBlockedByGamepad();
+  $('game-touch-controls').disabled = inputPrefs.touchOnlyMode || touchLocked || !active;
   const touchActive = touchLocked ? false : inputPrefs.touchOnlyMode ? true : shouldShowTouchControls();
   $('game-touch-controls').checked = inputPrefs.touchOnlyMode || (touchLocked ? touchControlsEnabled : touchActive);
   $('play-touch-toggle').hidden = !active;
@@ -3677,7 +3732,7 @@ function restartCurrentGame() {
 }
 
 function play() {
-  resetTouchControls();
+  setTouchControlsActive(shouldShowTouchControls());
   const currentSys = activeRom?.system || activeGameRecord?.system || 'html5';
   window.__retrotitlesUpscaler?.setActiveSystem?.(currentSys);
   syncUpscalerUI();
