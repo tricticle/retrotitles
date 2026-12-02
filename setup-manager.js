@@ -13,6 +13,9 @@
     'runtime/pyodide/pyodide.asm.wasm',
     'runtime/pyodide/python_stdlib.zip',
     'runtime/pyodide/pyodide-lock.json',
+    'runtime/live2d/live2dcubismcore.min.js',
+    'runtime/live2d/live2d.min.js',
+    'runtime/live2d/pixi-live2d-display.min.js',
     'runtime/emulatorjs/data/loader.js',
     'runtime/emulatorjs/data/emulator.min.js',
     'runtime/emulatorjs/data/emulator.min.css',
@@ -22,7 +25,7 @@
 
   const PACKS = {
     essentials: {
-      label: 'Essential Shell & Web Runtimes (Ruffle, Pyodide, EmulatorJS Base)',
+      label: 'Essential Shell & Web Runtimes (Ruffle, Pyodide, Live2D, EmulatorJS Base)',
       files: CORE_ASSETS
     },
     classics: {
@@ -154,7 +157,9 @@
       fetch('runtime/emulatorjs/data/loader.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
       fetch('runtime/ruffle/ruffle.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
       fetch('runtime/pyodide/pyodide.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
-      fetch('jszip.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false)
+      fetch('jszip.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
+      fetch('runtime/live2d/live2dcubismcore.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
+      fetch('runtime/live2d/live2d.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false)
     ]);
 
     let cachedCount = 0;
@@ -179,6 +184,7 @@
       localRuffle: probes[1],
       localPyodide: probes[2],
       localJSZip: probes[3],
+      localLive2D: Boolean(probes[4] && probes[5]),
       cachedRuntimeCount: cachedCount,
       biosCount: biosList.length,
       biosList

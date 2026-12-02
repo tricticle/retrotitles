@@ -11,6 +11,69 @@
   const RPG_CORE_FILES = ['js/rpg_core.js', 'js/rpg_core.min.js', 'js/rmmz_core.js', 'js/rmmz_core.min.js'];
   const rpgMakerName = core => !core ? 'RPG Maker MV/MZ' : /rmmz/.test(core) ? 'RPG Maker MZ' : 'RPG Maker MV';
 
+  function resolveLive2dRuntimePath(srcOrUrl) {
+    const clean = String(srcOrUrl || '').split(/[?#]/)[0].replace(/\\/g, '/').trim();
+    if (!clean) return '';
+    const lower = clean.toLowerCase();
+    const file = lower.slice(lower.lastIndexOf('/') + 1);
+    if (/^live2dcubismcore(?:\.min)?\.js$/i.test(file) || /\/cubismcore\/live2dcubismcore(?:\.min)?\.js$/i.test(lower)) {
+      return 'runtime/live2d/live2dcubismcore.min.js';
+    }
+    if (/^live2d(?:\.min)?\.js$/i.test(file)) {
+      return 'runtime/live2d/live2d.min.js';
+    }
+    if (/^pixi-live2d-display(?:\.min)?\.js$/i.test(file) || /pixi-live2d-display(?:@[^/]+)?\/dist\/(?:index|cubism2|cubism4)(?:\.min)?\.js$/i.test(lower)) {
+      return 'runtime/live2d/pixi-live2d-display.min.js';
+    }
+    return '';
+  }
+
+  function detectLive2dMarkers(names, extraTexts = []) {
+    const result = { needed: false, cubism2: false, cubism4: false, pixiLive2d: false };
+    for (const raw of names || []) {
+      const lower = String(raw || '').toLowerCase();
+      if (/\.(?:moc3|model3\.json|motion3\.json|physics3\.json|cdi3\.json|exp3\.json|pose3\.json|userdata3\.json|cmo3|can3)$/i.test(lower) || /live2dcubismcore|vlive2d|cubism4|cubism5/i.test(lower)) {
+        result.needed = true;
+        result.cubism4 = true;
+      }
+      if (/\.(?:moc|mtn|model\.json|physics\.json|pose\.json|exp\.json)$/i.test(lower) || /(?:^|[/_.-])live2d(?:\.min)?\.js$/i.test(lower)) {
+        result.needed = true;
+        result.cubism2 = true;
+      }
+      if (/pixi-live2d-display/i.test(lower)) {
+        result.needed = true;
+        result.pixiLive2d = true;
+      }
+      if (/live2d|cubism/i.test(lower)) {
+        result.needed = true;
+      }
+    }
+    for (const rawText of extraTexts || []) {
+      const text = String(rawText || '');
+      if (!text) continue;
+      if (/live2dcubismcore|cubism4|cubism5|vlive2d|\.moc3|model3\.json/i.test(text)) {
+        result.needed = true;
+        result.cubism4 = true;
+      }
+      if (/Live2DModelWebGL|live2d\.min|Live2DMotion|\.moc\b|model\.json/i.test(text)) {
+        result.needed = true;
+        result.cubism2 = true;
+      }
+      if (/pixi-live2d|PIXI\.live2d/i.test(text)) {
+        result.needed = true;
+        result.pixiLive2d = true;
+      }
+      if (/\blive2d\b/i.test(text)) {
+        result.needed = true;
+      }
+    }
+    if (result.needed && !result.cubism2 && !result.cubism4) {
+      result.cubism2 = true;
+      result.cubism4 = true;
+    }
+    return result;
+  }
+
   function inspectRpgMaker(names) {
     const clean = names.map(norm).filter(Boolean);
     const indexes = clean.filter(name => /(^|\/)index\.html?$/i.test(name)).sort((a, b) => a.split('/').length - b.split('/').length);
@@ -88,7 +151,10 @@
       let decoded = clean;
       try { decoded = decodeURIComponent(clean); } catch (error) {}
       const path = norm(decoded.startsWith('/') ? decoded.slice(1) : base + decoded);
-      if (path && !available.has(path.toLowerCase())) missing.add(source);
+      if (path && !available.has(path.toLowerCase())) {
+        if (resolveLive2dRuntimePath(source)) continue;
+        missing.add(source);
+      }
     }
     return [...missing];
   }
@@ -222,6 +288,8 @@
     inspectGodotWeb,
     findStreamIndex,
     findMissingRpgMakerScripts,
+    resolveLive2dRuntimePath,
+    detectLive2dMarkers,
     extract7zEntries,
     filesFromDrop,
     filesFromDirectoryHandle

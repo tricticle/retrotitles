@@ -7,6 +7,8 @@ const {
   inspectGodotWeb,
   findStreamIndex,
   findMissingRpgMakerScripts,
+  resolveLive2dRuntimePath,
+  detectLive2dMarkers,
   extract7zEntries,
   filesFromDrop,
   filesFromDirectoryHandle
@@ -224,6 +226,9 @@ const LOCAL_RUNTIME_FILES = [
   'runtime/pyodide/pyodide.asm.wasm',
   'runtime/pyodide/python_stdlib.zip',
   'runtime/pyodide/pyodide-lock.json',
+  'runtime/live2d/live2dcubismcore.min.js',
+  'runtime/live2d/live2d.min.js',
+  'runtime/live2d/pixi-live2d-display.min.js',
   'runtime/emulatorjs/data/loader.js',
   'runtime/emulatorjs/data/emulator.min.js',
   'runtime/emulatorjs/data/emulator.min.css',
@@ -1099,8 +1104,64 @@ const pyPage = (code, runtimeUrl = 'runtime/pyodide/pyodide.js') => {
 };
 
 const norm = p => { const o = []; p.replace(/\\/g, '/').split('/').forEach(s => { if (s === '..') o.pop(); else if (s && s !== '.') o.push(s); }); return o.join('/'); };
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream', mtn: 'text/plain; charset=utf-8', moc: 'application/octet-stream', moc3: 'application/octet-stream', cmo3: 'application/octet-stream', can3: 'application/octet-stream' };
 const mimeOf = n => MIME[n.split('.').pop().toLowerCase()] || 'application/octet-stream';
+
+const live2dAssetCache = new Map();
+const live2dResolvedAssets = new Map();
+async function fetchLive2dRuntimeAsset(runtimePath) {
+  if (!runtimePath) return null;
+  if (live2dResolvedAssets.has(runtimePath)) return live2dResolvedAssets.get(runtimePath);
+  if (live2dAssetCache.has(runtimePath)) return live2dAssetCache.get(runtimePath);
+  const promise = (async () => {
+    try {
+      const url = new URL(runtimePath, location.href).href;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const text = new TextDecoder('utf-8').decode(bytes);
+      const resolved = { bytes, blob: new Blob([bytes], { type: 'text/javascript' }), text, type: 'text/javascript' };
+      live2dResolvedAssets.set(runtimePath, resolved);
+      return resolved;
+    } catch (err) {
+      return null;
+    }
+  })();
+  live2dAssetCache.set(runtimePath, promise);
+  const asset = await promise;
+  if (!asset) live2dAssetCache.delete(runtimePath);
+  return asset;
+}
+
+async function inlineLive2dForStandaloneHtml(rawHtml) {
+  if (!rawHtml || typeof rawHtml !== 'string') return rawHtml;
+  const info = detectLive2dMarkers([], [rawHtml]);
+  if (!info.needed) return rawHtml;
+  const assets = {};
+  for (const rp of ['runtime/live2d/live2dcubismcore.min.js', 'runtime/live2d/live2d.min.js', 'runtime/live2d/pixi-live2d-display.min.js']) {
+    assets[rp] = await fetchLive2dRuntimeAsset(rp);
+  }
+  let out = rawHtml.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])([^"']+)\2([^>]*)>\s*<\/script>/gi, (full, pre, quote, src) => {
+    const rp = resolveLive2dRuntimePath(src);
+    if (!rp || !assets[rp]) return full;
+    return `<script>${esc(assets[rp].text)}</script>`;
+  });
+  const hasCore = /live2dcubismcore(?:\.min)?\.js|var Live2DCubismCore\b/i.test(out);
+  const hasLegacy = /(?:^|[/"'\\])live2d(?:\.min)?\.js|Live2DModelWebGL/i.test(out);
+  const headScripts = [];
+  if ((info.cubism4 || !info.cubism2) && !hasCore && assets['runtime/live2d/live2dcubismcore.min.js']) {
+    headScripts.push(`<script>${esc(assets['runtime/live2d/live2dcubismcore.min.js'].text)}</script>`);
+  }
+  if ((info.cubism2 || !info.cubism4) && !hasLegacy && assets['runtime/live2d/live2d.min.js']) {
+    headScripts.push(`<script>${esc(assets['runtime/live2d/live2d.min.js'].text)}</script>`);
+  }
+  if (headScripts.length) {
+    const m = /<head[^>]*>/i.exec(out);
+    if (m) out = out.slice(0, m.index + m[0].length) + headScripts.join('') + out.slice(m.index + m[0].length);
+    else out = headScripts.join('') + out;
+  }
+  return out;
+}
 
 async function extractRarEntries(buf, loadId) {
   let ex; const entries = [];
@@ -1172,17 +1233,72 @@ async function build(z, loadId = loadSequence) {
   const exactFiles = new Map(names.map(path => [norm(path), z.files[path]]));
   const foldedFiles = new Map(names.map(path => [norm(path).toLowerCase(), z.files[path]]));
   const find = ref => { const path = zipAssetPath(ref, base); return path === null ? null : exactFiles.get(path) || foldedFiles.get(path.toLowerCase()) || null; };
+  const pluginsKey = names.find(path => /(?:^|\/)js\/plugins\.js$/i.test(path));
+  const pluginsText = pluginsKey ? await z.files[pluginsKey].async('string').catch(() => '') : '';
+  const live2dInfo = detectLive2dMarkers(names, [raw, pluginsText]);
   const doc = new DOMParser().parseFromString(raw, 'text/html');
   if (doc.querySelector('script[type="module"],link[rel~="modulepreload"]')) throw new Error('This archive uses JS modules and requires local streaming.');
   const resources = [...doc.querySelectorAll('link[rel~=stylesheet],script[src],img[src],audio[src],video[src],source[src]')];
+  let hasCubismCoreTag = false, hasCubism2Tag = false, hasPixiLive2dTag = false, pixiEl = null;
   for (let i = 0; i < resources.length; i++) {
     if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
     const element = resources[i], tag = element.tagName.toLowerCase(), attribute = tag === 'link' ? 'href' : 'src', ref = element.getAttribute(attribute), path = zipAssetPath(ref, base), file = find(ref);
-    if (path && !file && ['link', 'script'].includes(tag)) throw new Error('Missing ' + (tag === 'link' ? 'stylesheet' : 'script') + ': ' + ref);
+    const l2dRuntime = tag === 'script' ? resolveLive2dRuntimePath(ref) : '';
+    if (l2dRuntime) {
+      if (l2dRuntime.endsWith('live2dcubismcore.min.js')) hasCubismCoreTag = true;
+      else if (l2dRuntime.endsWith('live2d.min.js')) hasCubism2Tag = true;
+      else if (l2dRuntime.endsWith('pixi-live2d-display.min.js')) hasPixiLive2dTag = true;
+    }
+    if (tag === 'script' && /(?:^|\/)pixi(?:\.min)?\.js(?:[?#]|$)/i.test(String(ref || ''))) pixiEl = element;
+    if (path && !file && ['link', 'script'].includes(tag)) {
+      if (l2dRuntime) {
+        const asset = await fetchLive2dRuntimeAsset(l2dRuntime);
+        if (asset) {
+          const script = doc.createElement('script');
+          if (element.type) script.type = element.type;
+          script.textContent = esc(asset.text);
+          element.replaceWith(script);
+          msg('Embedding Live2D runtime — ' + (i + 1) + ' of ' + resources.length, true, 'info', { done: i + 1, total: resources.length });
+          continue;
+        }
+      }
+      throw new Error('Missing ' + (tag === 'link' ? 'stylesheet' : 'script') + ': ' + ref);
+    }
+    if (!file && l2dRuntime && /^(?:https?:)?\/\//i.test(String(ref || '').trim())) {
+      const asset = await fetchLive2dRuntimeAsset(l2dRuntime);
+      if (asset) {
+        const script = doc.createElement('script');
+        if (element.type) script.type = element.type;
+        script.textContent = esc(asset.text);
+        element.replaceWith(script);
+        continue;
+      }
+    }
     if (file && tag === 'link') { const style = doc.createElement('style'); style.textContent = await file.async('string'); element.replaceWith(style); }
     else if (file && tag === 'script') { const script = doc.createElement('script'); if (element.type) script.type = element.type; script.textContent = esc(await file.async('string')); element.replaceWith(script); }
     else if (file) element.setAttribute(attribute, 'data:' + mimeOf(file.name) + ';base64,' + await file.async('base64'));
     msg('Embedding archive assets — ' + (i + 1) + ' of ' + resources.length, true, 'info', { done: i + 1, total: resources.length });
+  }
+  if (live2dInfo.needed && doc.head) {
+    const injectHead = async runtimePath => {
+      const asset = await fetchLive2dRuntimeAsset(runtimePath);
+      if (!asset) return;
+      const script = doc.createElement('script');
+      script.textContent = esc(asset.text);
+      doc.head.prepend(script);
+    };
+    if ((live2dInfo.cubism2 || !live2dInfo.cubism4) && !hasCubism2Tag) await injectHead('runtime/live2d/live2d.min.js');
+    if ((live2dInfo.cubism4 || !live2dInfo.cubism2) && !hasCubismCoreTag) await injectHead('runtime/live2d/live2dcubismcore.min.js');
+    if (live2dInfo.pixiLive2d && !hasPixiLive2dTag) {
+      const asset = await fetchLive2dRuntimeAsset('runtime/live2d/pixi-live2d-display.min.js');
+      if (asset) {
+        const script = doc.createElement('script');
+        script.textContent = esc(asset.text);
+        if (pixiEl && pixiEl.parentNode) pixiEl.insertAdjacentElement('afterend', script);
+        else if (doc.body) doc.body.appendChild(script);
+        else doc.head.appendChild(script);
+      }
+    }
   }
   return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
 }
@@ -2124,7 +2240,28 @@ const PLAYER_LOG_FN = function (captureDefault) {
   };
   const gamePrefixMatch = String(location.pathname || '').match(/^(.*?\/__game\/[^/]+\/)/);
   const gameBasePath = gamePrefixMatch ? gamePrefixMatch[1] : '';
+  const resolveLive2dRuntimeUrl = rawUrl => {
+    if (typeof rawUrl !== 'string') return rawUrl;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /^(?:blob:|data:|javascript:|#)/i.test(trimmed)) return rawUrl;
+    const isExternal = /^(?:https?:)?\/\//i.test(trimmed);
+    const clean = trimmed.split(/[?#]/)[0].replace(/\\/g, '/').toLowerCase();
+    const file = clean.slice(clean.lastIndexOf('/') + 1);
+    let localRuntime = '';
+    if (/^live2dcubismcore(?:\.min)?\.js$/i.test(file) || /\/cubismcore\/live2dcubismcore(?:\.min)?\.js$/i.test(clean)) {
+      localRuntime = '/runtime/live2d/live2dcubismcore.min.js';
+    } else if (/^live2d(?:\.min)?\.js$/i.test(file)) {
+      localRuntime = '/runtime/live2d/live2d.min.js';
+    } else if (/^pixi-live2d-display(?:\.min)?\.js$/i.test(file) || /pixi-live2d-display(?:@[^/]+)?\/dist\/(?:index|cubism2|cubism4)(?:\.min)?\.js$/i.test(clean)) {
+      localRuntime = '/runtime/live2d/pixi-live2d-display.min.js';
+    }
+    if (!localRuntime) return rawUrl;
+    if (isExternal && !trimmed.startsWith(location.origin + '/')) return location.origin + localRuntime;
+    return rawUrl;
+  };
   const rewriteGameUrl = rawUrl => {
+    const l2dRewritten = resolveLive2dRuntimeUrl(rawUrl);
+    if (l2dRewritten !== rawUrl) return l2dRewritten;
     if (!gameBasePath || typeof rawUrl !== 'string') return rawUrl;
     let trimmed = rawUrl.trim();
     if (trimmed.startsWith(location.origin + '/')) trimmed = trimmed.slice(location.origin.length);
@@ -2132,6 +2269,36 @@ const PLAYER_LOG_FN = function (captureDefault) {
     if (trimmed.startsWith(gameBasePath) || /^\/__game\//.test(trimmed) || /^\/runtime\//.test(trimmed)) return rawUrl;
     return gameBasePath + trimmed.replace(/^\/+/, '');
   };
+  if (typeof HTMLScriptElement === 'function' && HTMLScriptElement.prototype) {
+    try {
+      const srcDesc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'src');
+      if (srcDesc && typeof srcDesc.set === 'function' && typeof srcDesc.get === 'function' && !srcDesc.set.__rtL2dWrapped) {
+        const origSet = srcDesc.set;
+        const wrappedSet = function (val) {
+          const next = resolveLive2dRuntimeUrl(String(val || ''));
+          return origSet.call(this, next);
+        };
+        wrappedSet.__rtL2dWrapped = true;
+        Object.defineProperty(HTMLScriptElement.prototype, 'src', {
+          configurable: srcDesc.configurable !== false,
+          enumerable: srcDesc.enumerable !== false,
+          get: srcDesc.get,
+          set: wrappedSet
+        });
+      }
+      const origSetAttr = HTMLScriptElement.prototype.setAttribute;
+      if (typeof origSetAttr === 'function' && !origSetAttr.__rtL2dWrapped) {
+        const wrappedAttr = function (attrName, val) {
+          if (String(attrName || '').toLowerCase() === 'src') {
+            val = resolveLive2dRuntimeUrl(String(val || ''));
+          }
+          return origSetAttr.call(this, attrName, val);
+        };
+        wrappedAttr.__rtL2dWrapped = true;
+        HTMLScriptElement.prototype.setAttribute = wrappedAttr;
+      }
+    } catch (e) {}
+  }
   const extractStreamTarget = rawUrl => {
     try {
       const parsed = new URL(String(rawUrl || ''), location.href);
@@ -2176,8 +2343,9 @@ const PLAYER_LOG_FN = function (captureDefault) {
           urlLabel = input;
         } else if (input instanceof Request) {
           const rewritten = rewriteGameUrl(input.url);
-          if (rewritten !== input.url && typeof rewritten === 'string' && rewritten.startsWith('/')) {
-            input = new Request(location.origin + rewritten, input);
+          if (rewritten !== input.url && typeof rewritten === 'string') {
+            const nextUrl = rewritten.startsWith('/') ? (location.origin + rewritten) : rewritten;
+            input = new Request(nextUrl, input);
           }
           urlLabel = input.url;
         }
@@ -2383,7 +2551,49 @@ const PLAYER_LOG_FN = function (captureDefault) {
   });
 };
 
-const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default') => {
+const prepareLive2dHtml = (page, live2dInfo = null) => {
+  if (!page || typeof page !== 'string') return page;
+  let out = page.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])([^"']+)\2([^>]*)>/gi, (full, pre, quote, src, post) => {
+    const isExternal = /^(?:https?:)?\/\//i.test(src.trim());
+    if (!isExternal) return full;
+    const runtimePath = resolveLive2dRuntimePath(src);
+    if (!runtimePath) return full;
+    return `<script${pre}src=${quote}/${runtimePath}${quote}${post}>`;
+  });
+  const info = live2dInfo && live2dInfo.needed ? live2dInfo : detectLive2dMarkers([], [out]);
+  if (!info.needed) return out;
+  const hasCoreTag = /live2dcubismcore(?:\.min)?\.js/i.test(out);
+  const hasLegacyTag = /(?:^|[/"'\\])live2d(?:\.min)?\.js/i.test(out);
+  const hasPixiLive2dTag = /pixi-live2d-display/i.test(out);
+  const headTags = [];
+  if ((info.cubism4 || !info.cubism2) && !hasCoreTag) {
+    headTags.push('<script src="/runtime/live2d/live2dcubismcore.min.js"></script>');
+  }
+  if ((info.cubism2 || !info.cubism4) && !hasLegacyTag) {
+    headTags.push('<script src="/runtime/live2d/live2d.min.js"></script>');
+  }
+  if (headTags.length) {
+    const injectStr = headTags.join('');
+    const headMatch = /<head[^>]*>/i.exec(out);
+    if (headMatch) out = out.slice(0, headMatch.index + headMatch[0].length) + injectStr + out.slice(headMatch.index + headMatch[0].length);
+    else out = injectStr + out;
+  }
+  if (info.pixiLive2d && !hasPixiLive2dTag) {
+    const pixiTag = '<script src="/runtime/live2d/pixi-live2d-display.min.js"></script>';
+    const pixiMatch = /<script\b[^>]*\bsrc\s*=\s*["'][^"']*pixi(?:\.min)?\.js(?:[?#][^"']*)?["'][^>]*>\s*<\/script>/i.exec(out);
+    if (pixiMatch) {
+      const pos = pixiMatch.index + pixiMatch[0].length;
+      out = out.slice(0, pos) + pixiTag + out.slice(pos);
+    } else {
+      const bodyEnd = /<\/body>/i.exec(out);
+      if (bodyEnd) out = out.slice(0, bodyEnd.index) + pixiTag + out.slice(bodyEnd.index);
+      else out += pixiTag;
+    }
+  }
+  return out;
+};
+
+const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default', live2dInfo = null) => {
   const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
   const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ')</script>';
   const CM = window.__retrotitlesControls;
@@ -2394,7 +2604,8 @@ const addCtl = (h, includeControls = true, controlScope = 'default', fallbackSco
   const configuredLayout = Object.prototype.hasOwnProperty.call(controlLayouts, controlScope) ? { ...(controlLayouts[controlScope] || {}) } : { ...(controlLayouts.default || {}), ...(controlLayouts[fallbackScope] || {}) };
   const initialTouchVisible = typeof shouldShowTouchControls === 'function' ? shouldShowTouchControls() : false;
   const controls = includeControls ? '<script>(' + CTRL_FN.toString() + ')(' + JSON.stringify(controlScope) + ',' + JSON.stringify(fallbackScope) + ',' + JSON.stringify(resolvedMap) + ',' + JSON.stringify(configuredLayout) + ',' + JSON.stringify(inputPrefs) + ',' + JSON.stringify(specsTable) + ',' + JSON.stringify(defFull) + ',' + JSON.stringify(initialTouchVisible) + ')</script>' : '';
-  let page = h, head = /<head[^>]*>/i.exec(page);
+  let page = includeControls ? prepareLive2dHtml(h, live2dInfo) : h;
+  const head = /<head[^>]*>/i.exec(page);
   if (head) page = page.slice(0, head.index + head[0].length) + diagnostics + page.slice(head.index + head[0].length);
   else page = diagnostics + page;
   let i = -1, m; const re = /<\/body>/gi; while ((m = re.exec(page))) i = m.index;
@@ -3366,7 +3577,7 @@ async function refreshSetupPanel() {
     const cards = [
       { label: 'THREADS & ISOLATION', title: env.crossOriginIsolated ? 'COOP/COEP Active' : 'Single-Thread Mode', detail: env.sharedArrayBuffer ? 'SharedArrayBuffer ready for PSP & DOS' : 'Fallback cores used', ok: env.crossOriginIsolated },
       { label: 'HOST GPU COMPOSITOR', title: env.webgl2 ? 'WebGL2 Hardware Ready' : 'SVG/CSS Fallback', detail: env.displayP3 ? 'Display-P3 Wide Color Gamut active' : 'Standard sRGB gamut active', ok: env.webgl2 },
-      { label: 'LOCAL CORES ON DISK', title: env.localEmulatorJS ? 'Local Runtimes Verified' : 'CDN Automatic Mode', detail: `EJS: ${env.localEmulatorJS ? 'OK' : 'CDN'} · Ruffle: ${env.localRuffle ? 'OK' : 'CDN'} · Py: ${env.localPyodide ? 'OK' : 'CDN'}`, ok: env.localEmulatorJS },
+      { label: 'LOCAL CORES ON DISK', title: env.localEmulatorJS ? 'Local Runtimes Verified' : 'CDN Automatic Mode', detail: `EJS: ${env.localEmulatorJS ? 'OK' : 'CDN'} · Ruffle: ${env.localRuffle ? 'OK' : 'CDN'} · Py: ${env.localPyodide ? 'OK' : 'CDN'} · Live2D: ${env.localLive2D ? 'OK' : 'CDN'}`, ok: env.localEmulatorJS },
       { label: 'OFFLINE CACHE & BIOS', title: `${env.cachedRuntimeCount} cached · ${env.biosCount} BIOS`, detail: 'Stored privately in browser storage', ok: env.cachedRuntimeCount > 0 || env.biosCount > 0 }
     ];
     envGrid.replaceChildren(...cards.map(card => {
@@ -3629,7 +3840,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   };
   const syncDataCandidates = [];
   map.forEach((entry, key) => {
-    if (/\.(?:json|csv|tsv|txt|xml|yaml|yml|ini|cfg|conf|toml|properties|svg|glsl|vert|frag|obj|mtl|atlas|fnt|plist|lang|loc)$/i.test(key)) {
+    if (/\.(?:json|csv|tsv|txt|mtn|xml|yaml|yml|ini|cfg|conf|toml|properties|svg|glsl|vert|frag|obj|mtl|atlas|fnt|plist|lang|loc)$/i.test(key)) {
       syncDataCandidates.push([key.toLowerCase(), entry]);
     }
   });
@@ -3643,6 +3854,31 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
       } catch (err) {}
     }));
   }
+  const extraScanTexts = [];
+  for (const probeKey of ['js/plugins.js', 'js/plugins/plugins.js']) {
+    const pEntry = low.get(probeKey);
+    if (pEntry) {
+      try {
+        const pb = await pEntry.get();
+        if (pb && pb.size <= 512 * 1024) extraScanTexts.push(await pb.text());
+      } catch (err) {}
+    }
+  }
+  const idxEntry = low.get(indexRel.toLowerCase());
+  if (idxEntry) {
+    try {
+      const ib = await idxEntry.get();
+      if (ib && ib.size <= 512 * 1024) extraScanTexts.push(await ib.text());
+    } catch (err) {}
+  }
+  const live2dInfo = detectLive2dMarkers(Array.from(map.keys()), extraScanTexts);
+  if (live2dInfo.needed) {
+    await Promise.all([
+      fetchLive2dRuntimeAsset('runtime/live2d/live2dcubismcore.min.js'),
+      fetchLive2dRuntimeAsset('runtime/live2d/live2d.min.js'),
+      live2dInfo.pixiLive2d ? fetchLive2dRuntimeAsset('runtime/live2d/pixi-live2d-display.min.js') : Promise.resolve(null)
+    ]);
+  }
   try {
     await ensureStreamServiceWorker('Streaming service timed out.');
   } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
@@ -3651,20 +3887,34 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   const activeStreamId = providerId;
   provider = async (path, isNavigate = false) => {
     const resolved = resolveEntry(path, isNavigate);
-    if (!resolved) return {};
+    if (!resolved) {
+      const l2dRuntime = !isNavigate ? resolveLive2dRuntimePath(path) : '';
+      if (l2dRuntime) {
+        const asset = await fetchLive2dRuntimeAsset(l2dRuntime);
+        if (asset) return { blob: asset.blob, type: 'text/javascript', encoding: '' };
+      }
+      return {};
+    }
     const e = resolved.entry;
     let blob = cache.get(e);
     if (!blob) { blob = await e.get(); cache.set(e, blob); if (cache.size > 2) cache.delete(cache.keys().next().value); }
     const enc = /\.br$/i.test(e.name) ? 'br' : /\.gz$/i.test(e.name) ? 'gzip' : '';
     let type = mimeOf(e.name.replace(/\.(br|gz)$/i, ''));
     if (!enc) await cacheForSync(resolved.keyLower, blob, type);
-    if (resolved.path.toLowerCase() === indexRel.toLowerCase()) { blob = new Blob([addCtl(await blob.text(), true, activeControlScope, activeControlScope)], { type: 'text/html' }); type = 'text/html'; }
+    if (resolved.path.toLowerCase() === indexRel.toLowerCase()) { blob = new Blob([addCtl(await blob.text(), true, activeControlScope, activeControlScope, live2dInfo)], { type: 'text/html' }); type = 'text/html'; }
     return { blob, type, encoding: enc };
   };
   window.__rtSyncGameLookup = (id, rawPath) => {
     if (id !== activeStreamId) return { status: 404, type: 'text/plain; charset=utf-8' };
     const resolved = resolveEntry(rawPath, false);
-    if (!resolved) return { status: 404, type: 'text/plain; charset=utf-8' };
+    if (!resolved) {
+      const l2dRuntime = resolveLive2dRuntimePath(rawPath);
+      if (l2dRuntime) {
+        const syncHit = live2dResolvedAssets.get(l2dRuntime);
+        if (syncHit && syncHit.bytes) return { status: 200, type: 'text/javascript', bytes: syncHit.bytes };
+      }
+      return { status: 404, type: 'text/plain; charset=utf-8' };
+    }
     if (/\.(?:br|gz)$/i.test(resolved.entry.name)) return { status: 0, encoded: true };
     const cached = syncMap.get(resolved.keyLower);
     if (cached) return { status: 200, type: cached.type, bytes: cached.bytes };
@@ -3885,8 +4135,26 @@ function applyTitleCanvasSettings() {
     titleCanvasMutationObserver = new MutationObserver(scheduleTitleCanvasSettings);
     titleCanvasMutationObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['width', 'height'], childList: true, subtree: true });
   }
-  doc.querySelectorAll('canvas').forEach(canvas => {
-    if (canvas.hidden || doc.defaultView?.getComputedStyle?.(canvas)?.display === 'none') return;
+  const canvases = Array.from(doc.querySelectorAll('canvas'));
+  let primaryCanvas = null, primaryArea = 0;
+  canvases.forEach(canvas => {
+    const area = (canvas.width || 0) * (canvas.height || 0);
+    if (area > primaryArea && !canvas.hidden && doc.defaultView?.getComputedStyle?.(canvas)?.display !== 'none') {
+      primaryCanvas = canvas;
+      primaryArea = area;
+    }
+  });
+  canvases.forEach(canvas => {
+    const cs = doc.defaultView?.getComputedStyle?.(canvas);
+    if (canvas.hidden || cs?.display === 'none') return;
+    if (primaryCanvas && canvas !== primaryCanvas && (cs?.position === 'absolute' || cs?.position === 'fixed')) {
+      const idClass = (canvas.id + ' ' + canvas.className).toLowerCase();
+      if (!/^(?:gamecanvas|canvas)$/.test((canvas.id || '').toLowerCase()) || /live2d/.test(idClass)) {
+        const imgRender = displaySettings.upscaleFilter === 'nearest' ? 'pixelated' : 'auto';
+        if (canvas.style.imageRendering !== imgRender) canvas.style.imageRendering = imgRender;
+        return;
+      }
+    }
     const parent = canvas.parentElement, bounds = parent?.getBoundingClientRect();
     const availableWidth = bounds?.width || $('fr').clientWidth;
     const availableHeight = bounds?.height || $('fr').clientHeight;
@@ -4444,7 +4712,7 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
     } else if (ext === 'js') {
       loadedHtml = wrapJS(await readFileText(file, loadId, 'Reading JavaScript title'));
     } else if (ext === 'html' || ext === 'htm') {
-      loadedHtml = await readFileText(file, loadId, 'Reading HTML title');
+      loadedHtml = await inlineLive2dForStandaloneHtml(await readFileText(file, loadId, 'Reading HTML title'));
     } else if (ext === 'swf') {
       const ruffleUrl = await resolveRuffleUrl();
       loadedHtml = swfPage(b64(await readFileBuffer(file, loadId, 'Reading SWF title')), false, ruffleUrl);

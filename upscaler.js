@@ -467,6 +467,10 @@
       this.docObserver = null;
       this.observedDoc = null;
       this.cachedSourceCanvas = null;
+      this.visibleCanvases = [];
+      this.lastVisibleCanvases = [];
+      this.compositeCanvas = null;
+      this.compositeCtx = null;
       this.lastCanvasScanAt = 0;
       this.lastLayoutKey = '';
       this.lastCssStateKey = '';
@@ -787,16 +791,18 @@
     refreshSourceCanvasCache(force = false) {
       if (!this.iframe) {
         this.cachedSourceCanvas = null;
+        this.visibleCanvases = [];
         return null;
       }
       let doc;
-      try { doc = this.iframe.contentDocument; } catch (e) { this.cachedSourceCanvas = null; return null; }
-      if (!doc) { this.cachedSourceCanvas = null; return null; }
+      try { doc = this.iframe.contentDocument; } catch (e) { this.cachedSourceCanvas = null; this.visibleCanvases = []; return null; }
+      if (!doc) { this.cachedSourceCanvas = null; this.visibleCanvases = []; return null; }
 
       if (doc !== this.observedDoc) {
         this.docObserver?.disconnect();
         this.observedDoc = doc;
         this.cachedSourceCanvas = null;
+        this.visibleCanvases = [];
         if (typeof MutationObserver === 'function' && doc.documentElement) {
           this.docObserver = new MutationObserver(() => {
             this.lastCanvasScanAt = 0;
@@ -807,31 +813,116 @@
 
       const now = performance.now();
       const cached = this.cachedSourceCanvas;
-      if (!force && cached && cached.isConnected && cached.width > 0 && cached.height > 0 && cached.style.display !== 'none' && now - this.lastCanvasScanAt < 500) {
+      if (!force && cached && cached.isConnected && cached.width > 0 && cached.height > 0 && cached.style.display !== 'none' && now - this.lastCanvasScanAt < 400) {
         return cached;
       }
 
       this.lastCanvasScanAt = now;
       const canvases = doc.getElementsByTagName('canvas');
+      const view = doc.defaultView;
+      const visible = [];
       let best = null, bestArea = 0;
       for (let i = 0; i < canvases.length; i++) {
         const cv = canvases[i];
         const area = (cv.width || 0) * (cv.height || 0);
-        if (area > bestArea && cv.style.display !== 'none') {
+        if (area <= 0 || cv.hidden || cv.style.display === 'none') continue;
+        let z = 0;
+        if (view && typeof view.getComputedStyle === 'function') {
+          try {
+            const st = view.getComputedStyle(cv);
+            if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+            const parsedZ = Number(st.zIndex);
+            if (Number.isFinite(parsedZ)) z = parsedZ;
+          } catch (e) {}
+        }
+        try {
+          const rect = cv.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+        } catch (e) {}
+        visible.push({ cv, z, order: i });
+        if (area > bestArea) {
           best = cv;
           bestArea = area;
         }
       }
+      visible.sort((a, b) => (a.z - b.z) || (a.order - b.order));
+      this.visibleCanvases = visible.map(item => item.cv);
       this.cachedSourceCanvas = best;
       return best;
     }
 
-    restoreSourceVisibility() {
-      if (this.lastSourceCanvas) {
-        try {
-          if (this.lastSourceCanvas.style.opacity === '0.001') {
-            this.lastSourceCanvas.style.opacity = '1';
+    getCompositeSeq(src) {
+      const list = this.visibleCanvases;
+      if (!list || list.length <= 1) {
+        return src && typeof src.__rtFrameSeq === 'number' ? src.__rtFrameSeq : -1;
+      }
+      let any = false, sum = 0;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i]?.__rtFrameSeq;
+        if (typeof s === 'number') {
+          any = true;
+          sum += s;
+        }
+      }
+      return any ? sum : -1;
+    }
+
+    compositeVisibleCanvases(primary) {
+      const list = this.visibleCanvases;
+      if (!list || list.length <= 1) return primary;
+      const w = Math.max(1, primary.width || 1);
+      const h = Math.max(1, primary.height || 1);
+      if (!this.compositeCanvas) {
+        this.compositeCanvas = document.createElement('canvas');
+        this.compositeCtx = this.compositeCanvas.getContext('2d');
+      }
+      if (!this.compositeCtx) return primary;
+      if (this.compositeCanvas.width !== w || this.compositeCanvas.height !== h) {
+        this.compositeCanvas.width = w;
+        this.compositeCanvas.height = h;
+      }
+      const ctx = this.compositeCtx;
+      ctx.clearRect(0, 0, w, h);
+      let baseRect = null;
+      try { baseRect = primary.getBoundingClientRect(); } catch (e) {}
+      for (let i = 0; i < list.length; i++) {
+        const cv = list[i];
+        if (!cv || !cv.isConnected || cv.width <= 0 || cv.height <= 0 || cv.style.display === 'none') continue;
+        if (cv === primary || !baseRect || baseRect.width <= 0 || baseRect.height <= 0) {
+          ctx.drawImage(cv, 0, 0, w, h);
+        } else {
+          let r = null;
+          try { r = cv.getBoundingClientRect(); } catch (e) {}
+          if (r && r.width > 0 && r.height > 0) {
+            const dx = ((r.left - baseRect.left) / baseRect.width) * w;
+            const dy = ((r.top - baseRect.top) / baseRect.height) * h;
+            const dw = (r.width / baseRect.width) * w;
+            const dh = (r.height / baseRect.height) * h;
+            ctx.drawImage(cv, dx, dy, dw, dh);
+          } else {
+            ctx.drawImage(cv, 0, 0, w, h);
           }
+        }
+      }
+      return this.compositeCanvas;
+    }
+
+    restoreSourceVisibility() {
+      const restoreCanvas = cv => {
+        if (!cv) return;
+        try {
+          if (cv.style.opacity === '0.001') cv.style.opacity = '1';
+        } catch (e) {}
+      };
+      if (this.lastVisibleCanvases?.length) {
+        for (let i = 0; i < this.lastVisibleCanvases.length; i++) {
+          restoreCanvas(this.lastVisibleCanvases[i]);
+        }
+        this.lastVisibleCanvases = [];
+      }
+      if (this.lastSourceCanvas) {
+        restoreCanvas(this.lastSourceCanvas);
+        try {
           const doc = this.lastSourceCanvas.ownerDocument;
           if (doc?.documentElement?.dataset.rtTransparent === '1') {
             delete doc.documentElement.dataset.rtTransparent;
@@ -855,8 +946,13 @@
 
     syncOverlayTransparency(src) {
       try {
-        if (src.style.opacity !== '0.001' && src.style.opacity !== '0') {
-          src.style.opacity = '0.001';
+        const targets = (this.visibleCanvases && this.visibleCanvases.length) ? this.visibleCanvases : [src];
+        this.lastVisibleCanvases = targets.slice();
+        for (let i = 0; i < targets.length; i++) {
+          const cv = targets[i];
+          if (cv && cv.style.opacity !== '0.001' && cv.style.opacity !== '0') {
+            cv.style.opacity = '0.001';
+          }
         }
         const doc = src.ownerDocument;
         if (doc?.documentElement) {
@@ -991,6 +1087,10 @@
       this.docObserver = null;
       this.observedDoc = null;
       this.cachedSourceCanvas = null;
+      this.visibleCanvases = [];
+      this.lastVisibleCanvases = [];
+      this.compositeCanvas = null;
+      this.compositeCtx = null;
       this.resetFrameHistory();
       this.restoreSourceVisibility();
       if (this.iframe) this.iframe.style.filter = window.__retrotitlesLegacyFilter || '';
@@ -1031,7 +1131,7 @@
       }
       this.prevTickAt = now;
 
-      const seq = src && typeof src.__rtFrameSeq === 'number' ? src.__rtFrameSeq : -1;
+      const seq = this.getCompositeSeq(src);
       if (seq >= 0) {
         if (this.lastSeqForFps < 0) {
           this.lastSeqForFps = seq;
@@ -1177,16 +1277,17 @@
 
       const gl = this.gl;
       const boost = Boolean(this.config.fpsBoost);
-      const hasSeq = typeof src.__rtFrameSeq === 'number';
+      const seq = this.getCompositeSeq(src);
+      const hasSeq = seq >= 0;
       const isNewFrame = hasSeq
-        ? (src.__rtFrameSeq !== this.lastSrcSeq || this.framesUploaded === 0)
+        ? (seq !== this.lastSrcSeq || this.framesUploaded === 0)
         : true;
       const passStart = performance.now();
       let didPassWork = false;
 
       if (isNewFrame) {
         didPassWork = true;
-        if (hasSeq) this.lastSrcSeq = src.__rtFrameSeq;
+        if (hasSeq) this.lastSrcSeq = seq;
         if (this.lastNewAt > 0) {
           const gDt = now - this.lastNewAt;
           if (gDt > 4 && gDt < 100) {
@@ -1196,6 +1297,7 @@
         this.lastNewAt = now;
 
         try {
+          const uploadSrc = this.compositeVisibleCanvases(src);
           if (boost && this.framesUploaded >= 1) {
             const tmpTex = this.texture;
             this.texture = this.texPrev;
@@ -1208,15 +1310,15 @@
             this.prevAllocH = tmpH;
           }
           gl.activeTexture(gl.TEXTURE0);
-          if (this.uploadTexture(gl, this.texture, src, this.texAllocW, this.texAllocH)) {
-            this.texAllocW = src.width;
-            this.texAllocH = src.height;
+          if (this.uploadTexture(gl, this.texture, uploadSrc, this.texAllocW, this.texAllocH)) {
+            this.texAllocW = uploadSrc.width;
+            this.texAllocH = uploadSrc.height;
           }
           if (boost && this.framesUploaded === 0) {
             gl.activeTexture(gl.TEXTURE1);
-            if (this.uploadTexture(gl, this.texPrev, src, this.prevAllocW, this.prevAllocH)) {
-              this.prevAllocW = src.width;
-              this.prevAllocH = src.height;
+            if (this.uploadTexture(gl, this.texPrev, uploadSrc, this.prevAllocW, this.prevAllocH)) {
+              this.prevAllocW = uploadSrc.width;
+              this.prevAllocH = uploadSrc.height;
             }
             gl.activeTexture(gl.TEXTURE0);
           }
