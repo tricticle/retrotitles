@@ -74,7 +74,7 @@
   return;
  }
  navigator.serviceWorker.addEventListener('controllerchange',()=>{serviceWorkerReady=true;refreshStatus()});
- navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(async()=>{
+ navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(async()=>{
   await navigator.serviceWorker.ready;
   serviceWorkerReady=true;
   refreshStatus();

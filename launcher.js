@@ -2122,6 +2122,70 @@ const PLAYER_LOG_FN = function (captureDefault) {
   const report = (level, message) => {
     try { window.parent.postMessage({ type: 'rt-console', level, message: String(message || '').slice(0, 2000) }, '*'); } catch (e) {}
   };
+  const gamePrefixMatch = String(location.pathname || '').match(/^(.*?\/__game\/[^/]+\/)/);
+  const gameBasePath = gamePrefixMatch ? gamePrefixMatch[1] : '';
+  const rewriteGameUrl = rawUrl => {
+    if (!gameBasePath || typeof rawUrl !== 'string') return rawUrl;
+    let trimmed = rawUrl.trim();
+    if (trimmed.startsWith(location.origin + '/')) trimmed = trimmed.slice(location.origin.length);
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return rawUrl;
+    if (trimmed.startsWith(gameBasePath) || /^\/__game\//.test(trimmed) || /^\/runtime\//.test(trimmed)) return rawUrl;
+    return gameBasePath + trimmed.replace(/^\/+/, '');
+  };
+  const looksLikeHtmlPath = urlStr => /(?:^|\/)(?:index\.html?)?(?:[?#].*)?$|\.(?:html?|xhtml)(?:[?#].*)?$/i.test(String(urlStr || ''));
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      let urlLabel = '';
+      try {
+        if (typeof input === 'string') {
+          input = rewriteGameUrl(input);
+          urlLabel = input;
+        } else if (input instanceof Request) {
+          const rewritten = rewriteGameUrl(input.url);
+          if (rewritten !== input.url && typeof rewritten === 'string' && rewritten.startsWith('/')) {
+            input = new Request(location.origin + rewritten, input);
+          }
+          urlLabel = input.url;
+        }
+      } catch (e) {}
+      return origFetch(input, init).then(res => {
+        try {
+          const ct = res.headers && res.headers.get && res.headers.get('content-type') || '';
+          if (/text\/html/i.test(ct) && !looksLikeHtmlPath(res.url || urlLabel)) {
+            report('warn', 'Unexpected HTML (' + res.status + ') for fetch: ' + (res.url || urlLabel));
+          }
+        } catch (e) {}
+        return res;
+      });
+    };
+  }
+  if (typeof window.XMLHttpRequest === 'function' && XMLHttpRequest.prototype) {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      const nextUrl = typeof url === 'string' ? rewriteGameUrl(url) : url;
+      this.__rtUrl = String(nextUrl || '');
+      const args = Array.prototype.slice.call(arguments);
+      args[1] = nextUrl;
+      return origOpen.apply(this, args);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      if (!this.__rtHtmlCheckAttached) {
+        this.__rtHtmlCheckAttached = true;
+        this.addEventListener('loadend', () => {
+          try {
+            const urlStr = this.responseURL || this.__rtUrl || '';
+            const textBody = (!this.responseType || this.responseType === 'text') ? this.responseText : '';
+            if (!looksLikeHtmlPath(urlStr) && typeof textBody === 'string' && /^\s*(?:<!doctype|<html)/i.test(textBody)) {
+              report('warn', 'Unexpected HTML (' + this.status + ') for XHR: ' + urlStr);
+            }
+          } catch (e) {}
+        });
+      }
+      return origSend.apply(this, arguments);
+    };
+  }
   window.addEventListener('error', event => {
     if (event.target && event.target !== window) {
       const target = event.target; let url = target.currentSrc || target.src || target.href || '';
@@ -3292,12 +3356,30 @@ async function clearAllLocalData() {
   }
 }
 
+async function ensureStreamServiceWorker(timeoutMessage) {
+  const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+  try { await reg.update(); } catch (e) {}
+  const pending = reg.installing || reg.waiting;
+  if (pending && pending.state !== 'activated') {
+    await withTimeout(new Promise(resolve => {
+      if (pending.state === 'activated') { resolve(); return; }
+      const onState = () => {
+        if (pending.state === 'activated' || pending.state === 'redundant') {
+          pending.removeEventListener('statechange', onState);
+          resolve();
+        }
+      };
+      pending.addEventListener('statechange', onState);
+    }), 15000, timeoutMessage).catch(() => {});
+  }
+  await withTimeout(navigator.serviceWorker.ready, 20000, timeoutMessage);
+}
+
 async function streamLocalFile(file, loadId = loadSequence) {
   if (!canSW()) throw new Error('Streaming large local files needs HTTPS or localhost.');
   msg('Starting local streaming service…', true);
   try {
-    await navigator.serviceWorker.register('sw.js');
-    await withTimeout(navigator.serviceWorker.ready, 20000, 'Local streaming service timed out.');
+    await ensureStreamServiceWorker('Local streaming service timed out.');
   } catch (e) { throw new Error('Could not start local streaming service: ' + (e.message || '')); }
   if (loadId !== loadSequence) return false;
   providerId = newProviderId();
@@ -3340,8 +3422,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   const indexRel = norm(idx.slice(base.length));
   const cache = new Map();
   try {
-    await navigator.serviceWorker.register('sw.js');
-    await withTimeout(navigator.serviceWorker.ready, 20000, 'Streaming service timed out.');
+    await ensureStreamServiceWorker('Streaming service timed out.');
   } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
   if (loadId !== loadSequence) return false;
   providerId = newProviderId();
@@ -3352,6 +3433,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
       if (!isNavigate) return {};
       path = indexRel;
     } else {
+      if (!isNavigate && cleaned.toLowerCase() === indexRel.toLowerCase()) return {};
       path = cleaned;
     }
     let e = map.get(path) || low.get(path.toLowerCase());
@@ -3364,7 +3446,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
     if (!blob) { blob = await e.get(); cache.set(e, blob); if (cache.size > 2) cache.delete(cache.keys().next().value); }
     const enc = /\.br$/i.test(e.name) ? 'br' : /\.gz$/i.test(e.name) ? 'gzip' : '';
     let type = mimeOf(e.name.replace(/\.(br|gz)$/i, ''));
-    if (path === indexRel) { blob = new Blob([addCtl(await blob.text(), true, activeControlScope, activeControlScope)], { type: 'text/html' }); type = 'text/html'; }
+    if (path.toLowerCase() === indexRel.toLowerCase()) { blob = new Blob([addCtl(await blob.text(), true, activeControlScope, activeControlScope)], { type: 'text/html' }); type = 'text/html'; }
     return { blob, type, encoding: enc };
   };
   streamUrl = new URL('__game/' + providerId + '/' + indexRel.split('/').map(encodeURIComponent).join('/'), location.href).href;
@@ -3404,8 +3486,7 @@ async function tryStream(file, loadId = loadSequence, entries = null) {
 async function streamRomArchive(entries, romEntry, loadId) {
   if (!canSW()) return false;
   try {
-    await navigator.serviceWorker.register('sw.js');
-    await withTimeout(navigator.serviceWorker.ready, 20000, 'Archive streaming timed out.');
+    await ensureStreamServiceWorker('Archive streaming timed out.');
   } catch (error) { throw new Error('Could not start local archive streaming: ' + (error.message || '')); }
   if (loadId !== loadSequence) return false;
   const exact = new Map(), folded = new Map();

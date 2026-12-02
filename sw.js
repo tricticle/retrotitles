@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v10';
+const SHELL_CACHE = 'retrotitles-shell-v11';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -17,11 +17,7 @@ const SHELL_FILES = [
   './pwa.js',
   './jszip.min.js',
   './favicon.svg',
-  './manifest.webmanifest',
-  './src/assets/images/gamehub_hero_console_1795946685963.jpg',
-  './src/assets/images/cover_cartridge_classic_1795946687035.jpg',
-  './src/assets/images/cover_arcade_cabinet_1795946686892.jpg',
-  './src/assets/images/cover_handheld_pocket_1795946688256.jpg'
+  './manifest.webmanifest'
 ];
 
 const streamHeaders = contentType => new Headers({
@@ -84,7 +80,8 @@ async function ask(streamId, path, isNavigate = false) {
 
 async function handleGameFile(request, streamId, path) {
   try {
-    const file = await ask(streamId, path, request.mode === 'navigate');
+    const isNavigate = request.mode === 'navigate' || request.destination === 'document' || request.destination === 'iframe';
+    const file = await ask(streamId, path, isNavigate);
     if (!file || !file.blob) return new Response('Not found: ' + path, { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
     const headers = streamHeaders(file.type || 'application/octet-stream');
     if (file.encoding) {
@@ -184,38 +181,50 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (request.mode !== 'navigate') {
     const refStreamId = extractStreamIdFromUrl(request.referrer);
-    if (refStreamId || event.clientId) {
-      event.respondWith((async () => {
-        let streamId = refStreamId;
-        if (!streamId && event.clientId) {
+    event.respondWith((async () => {
+      let streamId = refStreamId;
+      let clientUrl = '';
+      if (!streamId && event.clientId) {
+        try {
+          const client = await self.clients.get(event.clientId);
+          clientUrl = (client && client.url) || '';
+          streamId = extractStreamIdFromUrl(clientUrl);
+        } catch (error) {}
+      }
+      let relPath = '';
+      try {
+        relPath = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      } catch (error) {
+        return new Response('Invalid game file path.', { status: 400 });
+      }
+      if (!streamId && relPath && !relPath.startsWith('runtime/') && !relPath.startsWith('src/') && relPath !== 'sw.js') {
+        const shellSet = new Set(SHELL_FILES.map(item => item.replace(/^\.\//, '')));
+        if (!shellSet.has(relPath)) {
           try {
-            const client = await self.clients.get(event.clientId);
-            streamId = extractStreamIdFromUrl(client && client.url);
+            const winClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+            for (const winClient of winClients) {
+              const candidate = extractStreamIdFromUrl(winClient.url);
+              if (candidate) { streamId = candidate; break; }
+            }
           } catch (error) {}
         }
-        if (streamId) {
-          let relPath = '';
-          try {
-            relPath = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
-          } catch (error) {
-            return new Response('Invalid game file path.', { status: 400 });
-          }
-          if (!relPath) {
-            return new Response('Not found: /', { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
-          }
-          if (!relPath.startsWith('runtime/')) {
-            return handleGameFile(request, streamId, relPath);
-          }
+      }
+      if (streamId) {
+        if (!relPath) {
+          return new Response('Not found: /', { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
         }
-        if (request.method !== 'GET' || request.headers.has('range')) return fetch(request);
-        const shellCache = await caches.open(SHELL_CACHE);
-        const shellMatch = await shellCache.match(request);
-        if (shellMatch) return handleAppAsset(request, shellCache);
-        const runtimeCache = await caches.open(RUNTIME_CACHE);
-        return handleAppAsset(request, runtimeCache);
-      })());
-      return;
-    }
+        if (!relPath.startsWith('runtime/')) {
+          return handleGameFile(request, streamId, relPath);
+        }
+      }
+      if (request.method !== 'GET' || request.headers.has('range')) return fetch(request);
+      const shellCache = await caches.open(SHELL_CACHE);
+      const shellMatch = await shellCache.match(request);
+      if (shellMatch) return handleAppAsset(request, shellCache);
+      const runtimeCache = await caches.open(RUNTIME_CACHE);
+      return handleAppAsset(request, runtimeCache);
+    })());
+    return;
   }
   if (request.method !== 'GET') return;
   if (request.mode === 'navigate') {

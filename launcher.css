@@ -1344,6 +1344,10 @@ svg {
   display: block;
 }
 
+.lp-upscaler-canvas[hidden] {
+  display: none;
+}
+
 .lp-player iframe {
   position: relative;
   z-index: 2;
