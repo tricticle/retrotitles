@@ -2109,9 +2109,10 @@ const PLAYER_LOG_FN = function (captureDefault) {
       }
     });
   };
-  hookDraw(window.CanvasRenderingContext2D?.prototype, ['putImageData', 'drawImage', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke']);
+  hookDraw(window.CanvasRenderingContext2D?.prototype, ['putImageData', 'drawImage', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText']);
   hookDraw(window.WebGLRenderingContext?.prototype, ['drawArrays', 'drawElements', 'clear']);
-  hookDraw(window.WebGL2RenderingContext?.prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear']);
+  hookDraw(window.WebGL2RenderingContext?.prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'blitFramebuffer']);
+  hookDraw(window.ImageBitmapRenderingContext?.prototype, ['transferFromImageBitmap']);
 
   const format = value => {
     if (value instanceof Error) return value.stack || value.message || String(value);
@@ -3309,7 +3310,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.onmessage = async e => {
     if (!e.data || typeof e.data.path !== 'string' || !e.ports[0]) return;
     if (e.data.streamId !== providerId) { e.ports[0].close(); return; }
-    let r = {}; try { r = (provider && await provider(e.data.path)) || {}; } catch (x) {}
+    let r = {}; try { r = (provider && await provider(e.data.path, Boolean(e.data.isNavigate))) || {}; } catch (x) {}
     e.ports[0].postMessage(r); e.ports[0].close();
   };
 }
@@ -3344,9 +3345,21 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
   if (loadId !== loadSequence) return false;
   providerId = newProviderId();
-  provider = async path => {
-    path = norm(path) || indexRel;
-    const e = map.get(path) || low.get(path.toLowerCase()); if (!e) return {};
+  const isWwwBase = /(?:^|\/)www\/$/i.test(base);
+  provider = async (path, isNavigate = false) => {
+    const cleaned = norm(path);
+    if (!cleaned) {
+      if (!isNavigate) return {};
+      path = indexRel;
+    } else {
+      path = cleaned;
+    }
+    let e = map.get(path) || low.get(path.toLowerCase());
+    if (!e && isWwwBase && /^www\//i.test(path)) {
+      const trimmed = path.slice(4);
+      e = map.get(trimmed) || low.get(trimmed.toLowerCase());
+    }
+    if (!e) return {};
     let blob = cache.get(e);
     if (!blob) { blob = await e.get(); cache.set(e, blob); if (cache.size > 2) cache.delete(cache.keys().next().value); }
     const enc = /\.br$/i.test(e.name) ? 'br' : /\.gz$/i.test(e.name) ? 'gzip' : '';

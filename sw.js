@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v9';
+const SHELL_CACHE = 'retrotitles-shell-v10';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -51,7 +51,7 @@ self.addEventListener('activate', event => {
   })());
 });
 
-async function ask(streamId, path) {
+async function ask(streamId, path, isNavigate = false) {
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const hosts = clients.filter(client => !client.url.includes('/__game/') && !client.url.startsWith('about:'));
   if (!hosts.length) throw new Error('Runner page is closed');
@@ -72,7 +72,7 @@ async function ask(streamId, path) {
       ports.push(channel.port1);
       channel.port1.onmessage = message => finish(resolve, message.data);
       try {
-        host.postMessage({ streamId, path }, [channel.port2]);
+        host.postMessage({ streamId, path, isNavigate }, [channel.port2]);
         sent++;
       } catch (error) {
         channel.port1.close();
@@ -84,7 +84,7 @@ async function ask(streamId, path) {
 
 async function handleGameFile(request, streamId, path) {
   try {
-    const file = await ask(streamId, path);
+    const file = await ask(streamId, path, request.mode === 'navigate');
     if (!file || !file.blob) return new Response('Not found: ' + path, { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
     const headers = streamHeaders(file.type || 'application/octet-stream');
     if (file.encoding) {
@@ -149,6 +149,20 @@ async function handleNavigation(request) {
   }
 }
 
+function extractStreamIdFromUrl(urlStr) {
+  if (!urlStr) return '';
+  try {
+    const parsed = new URL(urlStr, self.location.origin);
+    if (parsed.origin !== self.location.origin) return '';
+    const idx = parsed.pathname.indexOf('/__game/');
+    if (idx < 0) return '';
+    const rest = parsed.pathname.slice(idx + 8);
+    return rest.split('/')[0] || '';
+  } catch (error) {
+    return '';
+  }
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' && request.method !== 'HEAD') return;
@@ -167,7 +181,43 @@ self.addEventListener('fetch', event => {
     event.respondWith(handleGameFile(request, streamId, path));
     return;
   }
-  if (url.origin !== self.location.origin || request.method !== 'GET') return;
+  if (url.origin !== self.location.origin) return;
+  if (request.mode !== 'navigate') {
+    const refStreamId = extractStreamIdFromUrl(request.referrer);
+    if (refStreamId || event.clientId) {
+      event.respondWith((async () => {
+        let streamId = refStreamId;
+        if (!streamId && event.clientId) {
+          try {
+            const client = await self.clients.get(event.clientId);
+            streamId = extractStreamIdFromUrl(client && client.url);
+          } catch (error) {}
+        }
+        if (streamId) {
+          let relPath = '';
+          try {
+            relPath = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+          } catch (error) {
+            return new Response('Invalid game file path.', { status: 400 });
+          }
+          if (!relPath) {
+            return new Response('Not found: /', { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
+          }
+          if (!relPath.startsWith('runtime/')) {
+            return handleGameFile(request, streamId, relPath);
+          }
+        }
+        if (request.method !== 'GET' || request.headers.has('range')) return fetch(request);
+        const shellCache = await caches.open(SHELL_CACHE);
+        const shellMatch = await shellCache.match(request);
+        if (shellMatch) return handleAppAsset(request, shellCache);
+        const runtimeCache = await caches.open(RUNTIME_CACHE);
+        return handleAppAsset(request, runtimeCache);
+      })());
+      return;
+    }
+  }
+  if (request.method !== 'GET') return;
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(request));
     return;

@@ -230,7 +230,7 @@
       vec3 mx = max(baseColor, max(max(n, s), max(w, e)));
       vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
       amp = sqrt(amp);
-      vec3 peak = -1.0 / mix(8.0, 5.0, amount);
+      float peak = -1.0 / mix(8.0, 5.0, amount);
       vec3 weight = amp * peak;
       vec3 rcp = 1.0 / (1.0 + 4.0 * weight);
       vec3 result = (baseColor + (n + s + w + e) * weight) * rcp;
@@ -815,10 +815,10 @@
           const doc = this.lastSourceCanvas.ownerDocument;
           if (doc?.documentElement?.dataset.rtTransparent === '1') {
             delete doc.documentElement.dataset.rtTransparent;
-            doc.documentElement.style.background = '';
-            if (doc.body) doc.body.style.background = '';
+            doc.documentElement.style.removeProperty('background');
+            if (doc.body) doc.body.style.removeProperty('background');
             const gameEl = doc.getElementById('game');
-            if (gameEl) gameEl.style.background = '';
+            if (gameEl) gameEl.style.removeProperty('background');
           }
         } catch (e) {}
         this.lastSourceCanvas = null;
@@ -860,7 +860,6 @@
       if (Math.abs(hdrBright - 1) > 0.01) parts.push(`brightness(${hdrBright.toFixed(2)})`);
       if (Math.abs(hdrCont - 1) > 0.01) parts.push(`contrast(${hdrCont.toFixed(2)})`);
       if (Math.abs(hdrSat - 1) > 0.01) parts.push(`saturate(${hdrSat.toFixed(2)})`);
-      if (this.config.sharpness > 25) parts.push('url(#rt-svg-sharpen)');
       this.iframe.style.filter = parts.join(' ');
     }
 
@@ -1106,10 +1105,10 @@
           const doc = src.ownerDocument;
           if (doc?.documentElement && doc.documentElement.dataset.rtTransparent !== '1') {
             doc.documentElement.dataset.rtTransparent = '1';
-            doc.documentElement.style.background = 'transparent';
-            if (doc.body) doc.body.style.background = 'transparent';
+            doc.documentElement.style.setProperty('background', 'transparent', 'important');
+            if (doc.body) doc.body.style.setProperty('background', 'transparent', 'important');
             const gameEl = doc.getElementById('game');
-            if (gameEl) gameEl.style.background = 'transparent';
+            if (gameEl) gameEl.style.setProperty('background', 'transparent', 'important');
           }
         } catch (e) {}
         this.applyCssFilterFallback(true);
