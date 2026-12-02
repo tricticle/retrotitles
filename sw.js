@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v11';
+const SHELL_CACHE = 'retrotitles-shell-v12';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -162,10 +162,13 @@ function extractStreamIdFromUrl(urlStr) {
 
 self.addEventListener('fetch', event => {
   const request = event.request;
-  if (request.method !== 'GET' && request.method !== 'HEAD') return;
   const url = new URL(request.url);
   const gamePath = url.pathname.indexOf('/__game/');
   if (gamePath >= 0) {
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') {
+      event.respondWith(new Response('Method not allowed', { status: 405, headers: streamHeaders('text/plain; charset=utf-8') }));
+      return;
+    }
     const parts = url.pathname.slice(gamePath + 8).split('/');
     const streamId = parts.shift();
     let path;
@@ -178,6 +181,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(handleGameFile(request, streamId, path));
     return;
   }
+  if (request.method !== 'GET' && request.method !== 'HEAD') return;
   if (url.origin !== self.location.origin) return;
   if (request.mode !== 'navigate') {
     const refStreamId = extractStreamIdFromUrl(request.referrer);

@@ -475,6 +475,8 @@
 
       this.uniforms = {};
       this.tainted = false;
+      this.contextLost = false;
+      this.boundContextCanvas = null;
       this.lastSourceCanvas = null;
 
       // Real FPS measurement counters (never inflated/faked)
@@ -643,8 +645,26 @@
     }
 
     initWebGL(canvas) {
-      if (this.gl && this.hostCanvas === canvas) return true;
+      if (this.gl && this.hostCanvas === canvas && !this.contextLost && !this.gl.isContextLost()) return true;
       this.hostCanvas = canvas;
+      if (canvas && this.boundContextCanvas !== canvas) {
+        this.boundContextCanvas = canvas;
+        canvas.addEventListener('webglcontextlost', event => {
+          event.preventDefault();
+          this.contextLost = true;
+          this.restoreSourceVisibility();
+          this.applyCssFilterFallback(true);
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+          this.contextLost = false;
+          this.gl = null;
+          if (this.active && this.hostCanvas === canvas) {
+            this.initWebGL(canvas);
+            this.needsRedraw = true;
+          }
+        });
+      }
+      this.contextLost = false;
       const gl = canvas.getContext('webgl2', {
         alpha: false,
         antialias: false,
@@ -823,11 +843,41 @@
         } catch (e) {}
         this.lastSourceCanvas = null;
       }
+      if (this.iframe) {
+        try { this.iframe.style.removeProperty('color-scheme'); } catch (e) {}
+      }
       if (this.hostCanvas && !this.hostCanvas.hidden) {
         this.hostCanvas.hidden = true;
       }
       this.lastLayoutKey = '';
       this.lastCssStateKey = '';
+    }
+
+    syncOverlayTransparency(src) {
+      try {
+        if (src.style.opacity !== '0.001' && src.style.opacity !== '0') {
+          src.style.opacity = '0.001';
+        }
+        const doc = src.ownerDocument;
+        if (doc?.documentElement) {
+          if (this.iframe) {
+            const view = doc.defaultView;
+            const docScheme = (view && typeof view.getComputedStyle === 'function')
+              ? (view.getComputedStyle(doc.documentElement).colorScheme || 'normal')
+              : 'normal';
+            if (this.iframe.style.colorScheme !== docScheme) {
+              this.iframe.style.colorScheme = docScheme;
+            }
+          }
+          if (doc.documentElement.dataset.rtTransparent !== '1') {
+            doc.documentElement.dataset.rtTransparent = '1';
+            doc.documentElement.style.setProperty('background', 'transparent', 'important');
+            if (doc.body) doc.body.style.setProperty('background', 'transparent', 'important');
+            const gameEl = doc.getElementById('game');
+            if (gameEl) gameEl.style.setProperty('background', 'transparent', 'important');
+          }
+        }
+      } catch (e) {}
     }
 
     applyCssFilterFallback(force = false) {
@@ -1068,7 +1118,7 @@
         return;
       }
 
-      if (!src || !this.gl || this.tainted || this.config.pipeline === 'svg-fallback') {
+      if (this.contextLost || !src || !this.gl || this.gl.isContextLost?.() || this.tainted || this.config.pipeline === 'svg-fallback') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
         this.avgShaderPassMs = 0;
@@ -1100,17 +1150,6 @@
         this.restoreSourceVisibility();
         this.lastSourceCanvas = src;
         this.resetFrameHistory();
-        try {
-          src.style.opacity = '0.001';
-          const doc = src.ownerDocument;
-          if (doc?.documentElement && doc.documentElement.dataset.rtTransparent !== '1') {
-            doc.documentElement.dataset.rtTransparent = '1';
-            doc.documentElement.style.setProperty('background', 'transparent', 'important');
-            if (doc.body) doc.body.style.setProperty('background', 'transparent', 'important');
-            const gameEl = doc.getElementById('game');
-            if (gameEl) gameEl.style.setProperty('background', 'transparent', 'important');
-          }
-        } catch (e) {}
         this.applyCssFilterFallback(true);
       }
 
@@ -1238,6 +1277,10 @@
         gl.uniform1f(this.uniforms.uBrightness, (this.config.brightness || 100) / 100);
 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+
+      if (this.framesUploaded > 0) {
+        this.syncOverlayTransparency(src);
       }
 
       if (didPassWork) {

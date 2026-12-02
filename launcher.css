@@ -1357,6 +1357,7 @@ svg {
   min-height: 360px;
   border: 0;
   background: transparent;
+  color-scheme: normal;
 }
 
 .lp-player.lp-soft-fullscreen,

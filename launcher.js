@@ -1099,7 +1099,7 @@ const pyPage = (code, runtimeUrl = 'runtime/pyodide/pyodide.js') => {
 };
 
 const norm = p => { const o = []; p.replace(/\\/g, '/').split('/').forEach(s => { if (s === '..') o.pop(); else if (s && s !== '.') o.push(s); }); return o.join('/'); };
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream' };
 const mimeOf = n => MIME[n.split('.').pop().toLowerCase()] || 'application/octet-stream';
 
 async function extractRarEntries(buf, loadId) {
@@ -2132,7 +2132,40 @@ const PLAYER_LOG_FN = function (captureDefault) {
     if (trimmed.startsWith(gameBasePath) || /^\/__game\//.test(trimmed) || /^\/runtime\//.test(trimmed)) return rawUrl;
     return gameBasePath + trimmed.replace(/^\/+/, '');
   };
+  const extractStreamTarget = rawUrl => {
+    try {
+      const parsed = new URL(String(rawUrl || ''), location.href);
+      if (parsed.origin !== location.origin) return null;
+      const idx = parsed.pathname.indexOf('/__game/');
+      if (idx < 0) return null;
+      const parts = parsed.pathname.slice(idx + 8).split('/');
+      const id = parts.shift() || '';
+      if (!id) return null;
+      return { id, relPath: decodeURIComponent(parts.join('/')), href: parsed.href };
+    } catch (e) {
+      return null;
+    }
+  };
+  const getParentLookup = fnName => {
+    try {
+      const p = window.parent;
+      if (p && p !== window && typeof p[fnName] === 'function') return p[fnName];
+    } catch (e) {}
+    return null;
+  };
   const looksLikeHtmlPath = urlStr => /(?:^|\/)(?:index\.html?)?(?:[?#].*)?$|\.(?:html?|xhtml)(?:[?#].*)?$/i.test(String(urlStr || ''));
+  const responseFromLookup = hit => {
+    if (!hit || hit.status === 404) {
+      return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    const headers = new Headers({
+      'Content-Type': hit.type || 'application/octet-stream',
+      'Cache-Control': 'no-store'
+    });
+    const body = hit.bytes || (hit.buffer ? new Uint8Array(hit.buffer) : new Uint8Array(0));
+    headers.set('Content-Length', String(body.byteLength));
+    return new Response(body, { status: hit.status || 200, headers });
+  };
   if (typeof window.fetch === 'function') {
     const origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
@@ -2149,10 +2182,19 @@ const PLAYER_LOG_FN = function (captureDefault) {
           urlLabel = input.url;
         }
       } catch (e) {}
+      const target = extractStreamTarget(urlLabel);
+      const asyncLookup = target ? getParentLookup('__rtAsyncGameLookup') : null;
+      const hasSW = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+      if (target && asyncLookup && !hasSW) {
+        return asyncLookup(target.id, target.relPath).then(hit => (hit && hit.encoded) ? origFetch(input, init) : responseFromLookup(hit));
+      }
       return origFetch(input, init).then(res => {
         try {
           const ct = res.headers && res.headers.get && res.headers.get('content-type') || '';
           if (/text\/html/i.test(ct) && !looksLikeHtmlPath(res.url || urlLabel)) {
+            if (target && asyncLookup) {
+              return asyncLookup(target.id, target.relPath).then(hit => (hit && hit.encoded) ? res : responseFromLookup(hit));
+            }
             report('warn', 'Unexpected HTML (' + res.status + ') for fetch: ' + (res.url || urlLabel));
           }
         } catch (e) {}
@@ -2163,18 +2205,152 @@ const PLAYER_LOG_FN = function (captureDefault) {
   if (typeof window.XMLHttpRequest === 'function' && XMLHttpRequest.prototype) {
     const origOpen = XMLHttpRequest.prototype.open;
     const origSend = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function (method, url) {
+    const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+    const origOverrideMime = XMLHttpRequest.prototype.overrideMimeType;
+    const origGetHeader = XMLHttpRequest.prototype.getResponseHeader;
+    const origGetAllHeaders = XMLHttpRequest.prototype.getAllResponseHeaders;
+    const fulfillVirtualXhr = (xhr, status, href, mimeType, rawBytes, asyncMode) => {
+      const bytes = rawBytes instanceof Uint8Array ? rawBytes : (rawBytes ? new Uint8Array(rawBytes) : new Uint8Array(0));
+      const effectiveMime = xhr.__rtOverrideMime || mimeType || 'application/octet-stream';
+      const respType = xhr.responseType || '';
+      const decodeText = () => {
+        if (xhr.__rtCachedText !== undefined) return xhr.__rtCachedText;
+        xhr.__rtCachedText = status === 200 ? new TextDecoder('utf-8').decode(bytes) : '';
+        return xhr.__rtCachedText;
+      };
+      let respValue = '';
+      if (status !== 200 && respType && respType !== 'text') {
+        respValue = null;
+      } else if (respType === '' || respType === 'text') {
+        respValue = decodeText();
+      } else if (respType === 'json') {
+        try { respValue = JSON.parse(decodeText()); } catch (e) { respValue = null; }
+      } else if (respType === 'arraybuffer') {
+        respValue = bytes.slice().buffer;
+      } else if (respType === 'blob') {
+        respValue = new Blob([bytes], { type: effectiveMime });
+      } else if (respType === 'document') {
+        try {
+          respValue = new DOMParser().parseFromString(decodeText(), /html/i.test(effectiveMime) ? 'text/html' : 'application/xml');
+        } catch (e) { respValue = null; }
+      }
+      xhr.__rtVirtualHeaders = { 'content-type': effectiveMime, 'content-length': String(bytes.byteLength) };
+      const defineVal = (prop, getter) => {
+        try { Object.defineProperty(xhr, prop, { configurable: true, get: getter }); } catch (e) {}
+      };
+      defineVal('readyState', () => 4);
+      defineVal('status', () => status);
+      defineVal('statusText', () => status === 200 ? 'OK' : 'Not Found');
+      defineVal('responseURL', () => href);
+      defineVal('response', () => respValue);
+      defineVal('responseText', () => (respType === '' || respType === 'text') ? decodeText() : '');
+      defineVal('responseXML', () => {
+        if (respType === 'document') return respValue;
+        if ((respType === '' || respType === 'text') && /xml|html/i.test(effectiveMime)) {
+          try { return new DOMParser().parseFromString(decodeText(), /html/i.test(effectiveMime) ? 'text/html' : 'application/xml'); } catch (e) {}
+        }
+        return null;
+      });
+      const emit = () => {
+        if (xhr.__rtAborted) return;
+        try { xhr.dispatchEvent(new Event('readystatechange')); } catch (e) {}
+        try { xhr.dispatchEvent(new ProgressEvent('progress', { lengthComputable: true, loaded: bytes.byteLength, total: bytes.byteLength })); } catch (e) {}
+        try { xhr.dispatchEvent(new ProgressEvent('load', { lengthComputable: true, loaded: bytes.byteLength, total: bytes.byteLength })); } catch (e) {}
+        try { xhr.dispatchEvent(new ProgressEvent('loadend', { lengthComputable: true, loaded: bytes.byteLength, total: bytes.byteLength })); } catch (e) {}
+      };
+      if (asyncMode) queueMicrotask(emit);
+      else emit();
+    };
+    const clearVirtualProps = xhr => {
+      ['readyState', 'status', 'statusText', 'responseURL', 'response', 'responseText', 'responseXML'].forEach(prop => {
+        try { delete xhr[prop]; } catch (e) {}
+      });
+    };
+    XMLHttpRequest.prototype.open = function (method, url, async) {
+      clearVirtualProps(this);
       const nextUrl = typeof url === 'string' ? rewriteGameUrl(url) : url;
+      this.__rtMethod = String(method || 'GET').toUpperCase();
       this.__rtUrl = String(nextUrl || '');
+      this.__rtAsync = async !== false;
+      this.__rtHasRange = false;
+      this.__rtOverrideMime = '';
+      this.__rtAborted = false;
+      this.__rtVirtualHeaders = null;
+      this.__rtCachedText = undefined;
       const args = Array.prototype.slice.call(arguments);
       args[1] = nextUrl;
       return origOpen.apply(this, args);
     };
+    if (typeof origSetHeader === 'function') {
+      XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+        if (String(name || '').toLowerCase() === 'range') this.__rtHasRange = true;
+        return origSetHeader.apply(this, arguments);
+      };
+    }
+    if (typeof origOverrideMime === 'function') {
+      XMLHttpRequest.prototype.overrideMimeType = function (mime) {
+        this.__rtOverrideMime = String(mime || '');
+        return origOverrideMime.apply(this, arguments);
+      };
+    }
+    if (typeof origGetHeader === 'function') {
+      XMLHttpRequest.prototype.getResponseHeader = function (name) {
+        if (this.__rtVirtualHeaders) {
+          return this.__rtVirtualHeaders[String(name || '').toLowerCase()] || null;
+        }
+        return origGetHeader.apply(this, arguments);
+      };
+    }
+    if (typeof origGetAllHeaders === 'function') {
+      XMLHttpRequest.prototype.getAllResponseHeaders = function () {
+        if (this.__rtVirtualHeaders) {
+          return Object.entries(this.__rtVirtualHeaders).map(([k, v]) => k + ': ' + v).join('\r\n');
+        }
+        return origGetAllHeaders.apply(this, arguments);
+      };
+    }
+    const origAbort = XMLHttpRequest.prototype.abort;
+    if (typeof origAbort === 'function') {
+      XMLHttpRequest.prototype.abort = function () {
+        this.__rtAborted = true;
+        return origAbort.apply(this, arguments);
+      };
+    }
     XMLHttpRequest.prototype.send = function () {
+      const target = extractStreamTarget(this.__rtUrl);
+      if (target && this.__rtAsync === false) {
+        const syncLookup = getParentLookup('__rtSyncGameLookup');
+        if (syncLookup) {
+          const hit = syncLookup(target.id, target.relPath);
+          if (hit && (hit.status === 200 || hit.status === 404)) {
+            fulfillVirtualXhr(this, hit.status, target.href, hit.type, hit.bytes, false);
+            return;
+          }
+        }
+      }
+      if (target && this.__rtAsync !== false && !this.__rtHasRange && !looksLikeHtmlPath(target.relPath)) {
+        const asyncLookup = getParentLookup('__rtAsyncGameLookup');
+        if (asyncLookup) {
+          const sendArgs = arguments;
+          asyncLookup(target.id, target.relPath).then(hit => {
+            if (this.__rtAborted) return;
+            if (hit && hit.encoded) {
+              origSend.apply(this, sendArgs);
+              return;
+            }
+            fulfillVirtualXhr(this, (hit && hit.status) || 404, target.href, hit && hit.type, hit && hit.buffer, true);
+          }).catch(() => {
+            if (this.__rtAborted) return;
+            origSend.apply(this, sendArgs);
+          });
+          return;
+        }
+      }
       if (!this.__rtHtmlCheckAttached) {
         this.__rtHtmlCheckAttached = true;
         this.addEventListener('loadend', () => {
           try {
+            if (this.__rtVirtualHeaders) return;
             const urlStr = this.responseURL || this.__rtUrl || '';
             const textBody = (!this.responseType || this.responseType === 'text') ? this.responseText : '';
             if (!looksLikeHtmlPath(urlStr) && typeof textBody === 'string' && /^\s*(?:<!doctype|<html)/i.test(textBody)) {
@@ -2282,6 +2458,7 @@ function cleanupGame() {
   gameObjectUrls.forEach(url => URL.revokeObjectURL(url));
   gameObjectUrls.clear();
   activeRom = null; activeGameRecord = null; streamUrl = null; provider = null; providerId = null;
+  window.__rtSyncGameLookup = null; window.__rtAsyncGameLookup = null;
   $('fr').removeAttribute('srcdoc');
   $('fr').src = 'about:blank';
   $('stage').style.display = 'none';
@@ -3421,33 +3598,84 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   }
   const indexRel = norm(idx.slice(base.length));
   const cache = new Map();
-  try {
-    await ensureStreamServiceWorker('Streaming service timed out.');
-  } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
-  if (loadId !== loadSequence) return false;
-  providerId = newProviderId();
+  const syncMap = new Map();
+  let syncBytesTotal = 0;
+  const MAX_SYNC_FILE_BYTES = 512 * 1024;
+  const MAX_SYNC_TOTAL_BYTES = 24 * 1024 * 1024;
   const isWwwBase = /(?:^|\/)www\/$/i.test(base);
-  provider = async (path, isNavigate = false) => {
-    const cleaned = norm(path);
+  const resolveEntry = (rawPath, isNavigate = false) => {
+    const cleaned = norm(rawPath);
+    let path = cleaned;
     if (!cleaned) {
-      if (!isNavigate) return {};
+      if (!isNavigate) return null;
       path = indexRel;
-    } else {
-      if (!isNavigate && cleaned.toLowerCase() === indexRel.toLowerCase()) return {};
-      path = cleaned;
+    } else if (!isNavigate && cleaned.toLowerCase() === indexRel.toLowerCase()) {
+      return null;
     }
     let e = map.get(path) || low.get(path.toLowerCase());
     if (!e && isWwwBase && /^www\//i.test(path)) {
       const trimmed = path.slice(4);
       e = map.get(trimmed) || low.get(trimmed.toLowerCase());
     }
-    if (!e) return {};
+    return e ? { entry: e, path, keyLower: norm(e.name).slice(base.length).toLowerCase() } : null;
+  };
+  const cacheForSync = async (keyLower, blob, type) => {
+    if (!blob || blob.size > MAX_SYNC_FILE_BYTES || syncBytesTotal + blob.size > MAX_SYNC_TOTAL_BYTES || syncMap.has(keyLower)) return;
+    try {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      syncBytesTotal += bytes.byteLength;
+      syncMap.set(keyLower, { bytes, type });
+    } catch (err) {}
+  };
+  const syncDataCandidates = [];
+  map.forEach((entry, key) => {
+    if (/\.(?:json|csv|tsv|txt|xml|yaml|yml|ini|cfg|conf|toml|properties|svg|glsl|vert|frag|obj|mtl|atlas|fnt|plist|lang|loc)$/i.test(key)) {
+      syncDataCandidates.push([key.toLowerCase(), entry]);
+    }
+  });
+  for (let i = 0; i < syncDataCandidates.length && i < 600 && syncBytesTotal < MAX_SYNC_TOTAL_BYTES; i += 16) {
+    if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
+    const slice = syncDataCandidates.slice(i, i + 16);
+    await Promise.all(slice.map(async ([keyLower, entry]) => {
+      try {
+        const blob = await entry.get();
+        await cacheForSync(keyLower, blob, mimeOf(entry.name.replace(/\.(br|gz)$/i, '')));
+      } catch (err) {}
+    }));
+  }
+  try {
+    await ensureStreamServiceWorker('Streaming service timed out.');
+  } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
+  if (loadId !== loadSequence) return false;
+  providerId = newProviderId();
+  const activeStreamId = providerId;
+  provider = async (path, isNavigate = false) => {
+    const resolved = resolveEntry(path, isNavigate);
+    if (!resolved) return {};
+    const e = resolved.entry;
     let blob = cache.get(e);
     if (!blob) { blob = await e.get(); cache.set(e, blob); if (cache.size > 2) cache.delete(cache.keys().next().value); }
     const enc = /\.br$/i.test(e.name) ? 'br' : /\.gz$/i.test(e.name) ? 'gzip' : '';
     let type = mimeOf(e.name.replace(/\.(br|gz)$/i, ''));
-    if (path.toLowerCase() === indexRel.toLowerCase()) { blob = new Blob([addCtl(await blob.text(), true, activeControlScope, activeControlScope)], { type: 'text/html' }); type = 'text/html'; }
+    if (!enc) await cacheForSync(resolved.keyLower, blob, type);
+    if (resolved.path.toLowerCase() === indexRel.toLowerCase()) { blob = new Blob([addCtl(await blob.text(), true, activeControlScope, activeControlScope)], { type: 'text/html' }); type = 'text/html'; }
     return { blob, type, encoding: enc };
+  };
+  window.__rtSyncGameLookup = (id, rawPath) => {
+    if (id !== activeStreamId) return { status: 404, type: 'text/plain; charset=utf-8' };
+    const resolved = resolveEntry(rawPath, false);
+    if (!resolved) return { status: 404, type: 'text/plain; charset=utf-8' };
+    if (/\.(?:br|gz)$/i.test(resolved.entry.name)) return { status: 0, encoded: true };
+    const cached = syncMap.get(resolved.keyLower);
+    if (cached) return { status: 200, type: cached.type, bytes: cached.bytes };
+    return { status: 0, pending: true };
+  };
+  window.__rtAsyncGameLookup = async (id, rawPath) => {
+    if (id !== activeStreamId) return { status: 404, type: 'text/plain; charset=utf-8' };
+    const res = await provider(rawPath, false);
+    if (!res || !res.blob) return { status: 404, type: 'text/plain; charset=utf-8' };
+    if (res.encoding) return { status: 0, encoded: true };
+    return { status: 200, type: res.type || 'application/octet-stream', buffer: await res.blob.arrayBuffer() };
   };
   streamUrl = new URL('__game/' + providerId + '/' + indexRel.split('/').map(encodeURIComponent).join('/'), location.href).href;
   return true;
@@ -3658,6 +3886,7 @@ function applyTitleCanvasSettings() {
     titleCanvasMutationObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['width', 'height'], childList: true, subtree: true });
   }
   doc.querySelectorAll('canvas').forEach(canvas => {
+    if (canvas.hidden || doc.defaultView?.getComputedStyle?.(canvas)?.display === 'none') return;
     const parent = canvas.parentElement, bounds = parent?.getBoundingClientRect();
     const availableWidth = bounds?.width || $('fr').clientWidth;
     const availableHeight = bounds?.height || $('fr').clientHeight;
