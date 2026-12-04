@@ -5,22 +5,43 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
 
-const BLOCKED_PREFIXES = ['/node_modules', '/.git'];
+const BLOCKED_PREFIXES = [
+  '/node_modules',
+  '/.git',
+  '/.aistudio',
+  '/.github',
+  '/.vscode',
+  '/claude-bughunter',
+  '/scripts'
+];
 const BLOCKED_EXACT = new Set([
   '/server.js',
   '/package.json',
   '/package-lock.json',
   '/bun.lock',
+  '/vercel.json',
+  '/readme.md',
   '/.env',
   '/.env.example',
-  '/.gitignore'
+  '/.gitignore',
+  '/.ds_store'
 ]);
 
 app.disable('x-powered-by');
 
 app.use((req, res, next) => {
-  const reqPath = (req.path || '/').toLowerCase();
+  let rawPath = req.path || '/';
+  try {
+    rawPath = decodeURIComponent(rawPath);
+  } catch (e) {
+    res.status(400).type('text/plain').send('Bad request');
+    return;
+  }
+  const normalized = path.posix.normalize(rawPath.replace(/\\/g, '/'));
+  const reqPath = normalized.toLowerCase();
+  const hasDotSegment = reqPath.split('/').some(seg => seg.startsWith('.') && seg !== '.well-known');
   if (
+    hasDotSegment ||
     BLOCKED_EXACT.has(reqPath) ||
     BLOCKED_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix + '/'))
   ) {
@@ -28,6 +49,7 @@ app.use((req, res, next) => {
     return;
   }
 
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
   if (reqPath.startsWith('/runtime/') || reqPath === '/jszip.min.js') {

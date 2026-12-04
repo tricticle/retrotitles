@@ -348,12 +348,22 @@ const writeStoredValue = (key, value) => {
   try { localStorage.setItem(key, value); return true; }
   catch (error) { window.__retrotitlesLog?.('warn', 'Could not save setting ' + key + ': ' + error.message, 'settings'); return false; }
 };
+const FORBIDDEN_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isSafeObjKey = key => typeof key === 'string' && key.length > 0 && !FORBIDDEN_OBJ_KEYS.has(key);
+function cleanPlainObject(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (isSafeObjKey(k)) out[k] = v;
+  }
+  return out;
+}
 function readStoredObject(key, fallback) {
   const value = readStoredValue(key, '');
   if (!value) return fallback;
   try {
     const parsed = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : fallback;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? cleanPlainObject(parsed) : fallback;
   } catch (error) {
     window.__retrotitlesLog?.('warn', 'Could not parse saved setting ' + key + ': ' + error.message, 'settings');
     return fallback;
@@ -2233,10 +2243,17 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   addEventListener('message', function (e) {
     if (e.source !== parent) return;
     if (e.data && e.data.type === 'rt-controls-update') {
-      if (e.data.fullMap) map = cloneFullMap(e.data.fullMap);
-      if (e.data.prefs) {
+      if (e.data.fullMap && typeof e.data.fullMap === 'object') map = cloneFullMap(e.data.fullMap);
+      if (e.data.prefs && typeof e.data.prefs === 'object' && !Array.isArray(e.data.prefs)) {
         var wasTouchOnly = prefs.touchOnlyMode;
-        prefs = Object.assign(prefs, e.data.prefs);
+        var nextPrefs = e.data.prefs;
+        if (['both', 'joystick', 'dpad'].indexOf(nextPrefs.movementMode) >= 0) prefs.movementMode = nextPrefs.movementMode;
+        ['mirrorStickAndDpad', 'bridgePhysicalInput', 'joystickAsAnalogGamepad', 'touchOnlyMode', 'hapticFeedback'].forEach(function (k) {
+          if (typeof nextPrefs[k] === 'boolean') prefs[k] = nextPrefs[k];
+        });
+        if (typeof nextPrefs.deadzone === 'number' && isFinite(nextPrefs.deadzone)) {
+          prefs.deadzone = Math.max(0.05, Math.min(0.45, nextPrefs.deadzone));
+        }
         if (!wasTouchOnly && prefs.touchOnlyMode) releasePhysicalInputs();
         var r = document.getElementById('grc');
         if (r && r.__grSetMode) r.__grSetMode(prefs.movementMode);
@@ -3559,7 +3576,8 @@ function renderKeyboardMappings() {
     controlsWrap.className = 'hub-mapping-inputs';
 
     const saveBinding = patch => {
-      const currentScope = controlMappings[storageScope] || {};
+      if (!isSafeObjKey(storageScope)) return;
+      const currentScope = Object.prototype.hasOwnProperty.call(controlMappings, storageScope) ? cleanPlainObject(controlMappings[storageScope]) : {};
       const nextEntry = { ...entry, ...patch };
       controlMappings[storageScope] = { ...currentScope, [action.id]: nextEntry };
       if (writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings))) {
@@ -3783,15 +3801,44 @@ $('controls-import-json')?.addEventListener('change', async e => {
   if (!file) return;
   try {
     const parsed = JSON.parse(await file.text());
-    if (parsed.mappings && typeof parsed.mappings === 'object') {
-      controlMappings = parsed.mappings;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid keymap file.');
+    if (parsed.mappings && typeof parsed.mappings === 'object' && !Array.isArray(parsed.mappings)) {
+      const cleanMappings = {};
+      for (const [scopeKey, scopeVal] of Object.entries(parsed.mappings)) {
+        if (!isSafeObjKey(scopeKey) || !scopeVal || typeof scopeVal !== 'object' || Array.isArray(scopeVal)) continue;
+        const cleanScope = {};
+        for (const [actionId, entry] of Object.entries(scopeVal)) {
+          if (!isSafeObjKey(actionId)) continue;
+          if (typeof entry === 'string') cleanScope[actionId] = entry.slice(0, 32);
+          else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            cleanScope[actionId] = {
+              key: typeof entry.key === 'string' ? entry.key.slice(0, 32) : '',
+              alt: typeof entry.alt === 'string' ? entry.alt.slice(0, 32) : '',
+              pad: typeof entry.pad === 'string' ? entry.pad.slice(0, 32) : ''
+            };
+          }
+        }
+        cleanMappings[scopeKey] = cleanScope;
+      }
+      controlMappings = cleanMappings;
       writeStoredValue('retrotitles-control-mappings', JSON.stringify(controlMappings));
     }
-    if (parsed.prefs && typeof parsed.prefs === 'object' && CM) {
+    if (parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs) && CM) {
       inputPrefs = CM.savePrefs(parsed.prefs);
     }
-    if (parsed.touchLayouts && typeof parsed.touchLayouts === 'object') {
-      controlLayouts = parsed.touchLayouts;
+    if (parsed.touchLayouts && typeof parsed.touchLayouts === 'object' && !Array.isArray(parsed.touchLayouts)) {
+      const cleanLayouts = {};
+      for (const [scopeKey, layoutVal] of Object.entries(parsed.touchLayouts)) {
+        if (!isSafeObjKey(scopeKey) || !layoutVal || typeof layoutVal !== 'object' || Array.isArray(layoutVal)) continue;
+        const safeLayout = {};
+        for (const key of ['stick', 'pad', 'a', 'b', 'x', 'y', 'l1', 'r1', 'select', 'start']) {
+          const pos = layoutVal[key];
+          if (!pos || !Number.isFinite(Number(pos.x)) || !Number.isFinite(Number(pos.y))) continue;
+          safeLayout[key] = { x: Math.max(4, Math.min(96, Number(pos.x))), y: Math.max(6, Math.min(94, Number(pos.y))) };
+        }
+        cleanLayouts[scopeKey] = safeLayout;
+      }
+      controlLayouts = cleanLayouts;
       writeStoredValue('retrotitles-touch-layouts', JSON.stringify(controlLayouts));
     }
     renderKeyboardMappings();
@@ -4202,7 +4249,8 @@ async function streamLocalFile(file, loadId = loadSequence) {
   } catch (e) { throw new Error('Could not start local streaming service: ' + (e.message || '')); }
   if (loadId !== loadSequence) return false;
   providerId = newProviderId();
-  provider = async path => path === file.name ? { blob: file, type: file.type || mimeOf(file.name) } : {};
+  const normalizedTarget = norm(file.name);
+  provider = async path => norm(path) === normalizedTarget ? { blob: file, type: file.type || mimeOf(file.name) } : {};
   notifySwActiveStream(providerId);
   streamUrl = new URL('__game/' + providerId + '/' + encodeURIComponent(file.name), location.href).href;
   return true;
@@ -5337,13 +5385,18 @@ window.addEventListener('message', event => {
   }
   if (event.source === $('fr').contentWindow && event.data?.type === 'rt-controls-save') {
     const { scope, mapping } = event.data;
-    if (scope !== activeControlScope || !mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return;
+    if (!isSafeObjKey(scope) || scope !== activeControlScope || !mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return;
     const safeMapping = {};
     for (const [action] of controlActions) {
+      if (!isSafeObjKey(action) || !Object.prototype.hasOwnProperty.call(mapping, action)) continue;
       const val = mapping[action];
-      if (typeof val === 'string') safeMapping[action] = val;
+      if (typeof val === 'string') safeMapping[action] = val.slice(0, 32);
       else if (val && typeof val === 'object' && !Array.isArray(val)) {
-        safeMapping[action] = { key: String(val.key || ''), alt: String(val.alt || ''), pad: String(val.pad || '') };
+        safeMapping[action] = {
+          key: typeof val.key === 'string' ? val.key.slice(0, 32) : '',
+          alt: typeof val.alt === 'string' ? val.alt.slice(0, 32) : '',
+          pad: typeof val.pad === 'string' ? val.pad.slice(0, 32) : ''
+        };
       }
     }
     controlMappings[scope] = safeMapping;
@@ -5353,7 +5406,7 @@ window.addEventListener('message', event => {
     return;
   }
   if (event.source === $('fr').contentWindow && event.data?.type === 'rt-prefs-save') {
-    if (CM && event.data.prefs) {
+    if (CM && event.data.prefs && typeof event.data.prefs === 'object' && !Array.isArray(event.data.prefs)) {
       inputPrefs = CM.savePrefs(event.data.prefs);
       syncMovementModeUI();
       renderControllerStatus();
@@ -5362,10 +5415,11 @@ window.addEventListener('message', event => {
   }
   if (event.source === $('fr').contentWindow && event.data?.type === 'rt-controls-layout-save') {
     const { scope, layout } = event.data;
-    if (scope !== activeControlScope || !layout || typeof layout !== 'object' || Array.isArray(layout)) return;
+    if (!isSafeObjKey(scope) || scope !== activeControlScope || !layout || typeof layout !== 'object' || Array.isArray(layout)) return;
     const safeLayout = {};
     for (const key of ['stick', 'pad', 'a', 'b', 'x', 'y', 'l1', 'r1', 'select', 'start']) {
-      const position = layout[key]; if (!position || !Number.isFinite(Number(position.x)) || !Number.isFinite(Number(position.y))) continue;
+      const position = Object.prototype.hasOwnProperty.call(layout, key) ? layout[key] : null;
+      if (!position || !Number.isFinite(Number(position.x)) || !Number.isFinite(Number(position.y))) continue;
       safeLayout[key] = { x: Math.max(4, Math.min(96, Number(position.x))), y: Math.max(6, Math.min(94, Number(position.y))) };
     }
     controlLayouts[scope] = safeLayout;

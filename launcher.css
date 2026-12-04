@@ -1735,9 +1735,23 @@ svg {
   gap: 0 8px;
 }
 
-.lp-folder-play {
+.lp-folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 6px;
+}
+
+.lp-folder-play,
+.lp-folder-remove {
   min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.lp-folder-selection {
+  flex: 0 0 auto;
+  cursor: pointer;
 }
 
 .lp-path-group {
@@ -1758,7 +1772,15 @@ svg {
 .lp-path-group summary svg {
   width: 17px;
   height: 17px;
+  flex: 0 0 auto;
   color: var(--accent-amber);
+}
+
+.lp-folder-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lp-folder-count {
@@ -2846,6 +2868,29 @@ svg {
     width: 42px;
     height: 42px;
     font-size: 16px;
+  }
+
+  .lp-file-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .lp-file-tags {
+    width: 100%;
+    padding-left: 25px;
+  }
+
+  .lp-library-actions {
+    width: 100%;
+    padding-left: 25px;
+  }
+
+  .lp-folder-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lp-folder-actions {
+    margin: 2px 0 8px 34px;
   }
 }
 

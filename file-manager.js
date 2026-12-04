@@ -9,6 +9,9 @@
   let cachedRecords=null,cachedState=null,initialSyncComplete=false;
   let refreshInFlight=null,queuedForceDb=false;
   const selectedFileIds=new Set(),libraryFilters={system:'',source:'',collection:''};
+  const folderCheckboxIds=new WeakMap();
+  const FORBIDDEN_KEYS=new Set(['__proto__','constructor','prototype']);
+  const isSafeKey=key=>typeof key==='string'&&key.length>0&&!FORBIDDEN_KEYS.has(key);
   let libraryView='grid',detailsRecord=null,detailsPreviewUrl=null;
   const libraryCoverUrls=[];
   const normalizePath=path=>{
@@ -45,7 +48,10 @@
   const librarySystemNames=new Map(Array.from($('core-select').options,option=>[option.value,option.textContent]));
   const systemFor=name=>systems[extOf(name)]||null;
   const isTitleFile=record=>Boolean(record.system||systemFor(record.name)||isArchive(record.name)||['bin','cue','chd','iso','tap','dsk','html','htm','js','py','swf','exe','com','bat'].includes(extOf(record.name)));
-  const libraryKey=record=>normalizePath(record.path).toLocaleLowerCase();
+  const libraryKey=record=>{
+   const key=normalizePath(record?.path).toLocaleLowerCase();
+   return isSafeKey(key)?key:'';
+  };
   function openDb(){
    if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
     const request=window.indexedDB.open(DB_NAME,DB_VERSION);
@@ -57,9 +63,14 @@
      });
      if(!db.objectStoreNames.contains(META))db.createObjectStore(META,{keyPath:'key'});
     };
-    request.onsuccess=()=>{request.result.onversionchange=()=>request.result.close();resolve(request.result)};
-    request.onerror=()=>reject(request.error||new Error('Could not open browser file storage.'));
-    request.onblocked=()=>reject(new Error('Browser file storage is blocked by another tab. Close other retrotitles tabs and retry.'));
+    request.onsuccess=()=>{
+     const db=request.result;
+     db.onversionchange=()=>{db.close();dbPromise=null};
+     db.onclose=()=>{dbPromise=null};
+     resolve(db);
+    };
+    request.onerror=()=>{dbPromise=null;reject(request.error||new Error('Could not open browser file storage.'))};
+    request.onblocked=()=>{dbPromise=null;reject(new Error('Browser file storage is blocked by another tab. Close other retrotitles tabs and retry.'))};
    });
    return dbPromise;
   }
@@ -415,10 +426,79 @@
    if(label)button.setAttribute('aria-label',label);
    button.onclick=action;return button;
   }
+  async function pruneOrphanedLibraryState(deletedFileKeys=[],deletedFolderPrefixes=[]){
+   if(!deletedFileKeys.length&&!deletedFolderPrefixes.length)return;
+   const remaining=await getSummaryRecords();
+   const activeKeys=new Set();
+   remaining.filter(record=>!record.superseded).forEach(record=>{
+    const key=libraryKey(record);
+    if(key)activeKeys.add(key);
+    const parts=normalizePath(record.path).split('/').filter(Boolean);
+    for(let index=0;index<parts.length-1;index++){
+     const folderKey=parts.slice(0,index+1).join('/').toLocaleLowerCase();
+     if(isSafeKey(folderKey))activeKeys.add(folderKey);
+    }
+   });
+   const fileSet=new Set(deletedFileKeys.filter(Boolean));
+   const isDeletedKey=key=>{
+    if(!isSafeKey(key)||activeKeys.has(key))return false;
+    if(fileSet.has(key))return true;
+    return deletedFolderPrefixes.some(prefix=>{
+     const folderKey=prefix.endsWith('/')?prefix.slice(0,-1):prefix;
+     return key===folderKey||key.startsWith(prefix);
+    });
+   };
+   const state=await readLibraryState();
+   let changed=false;
+   const nextFavorites=state.favorites.filter(key=>{
+    if(isDeletedKey(key)){changed=true;return false}
+    return true;
+   });
+   const nextRecent={};
+   for(const [key,ts] of Object.entries(state.recent)){
+    if(isDeletedKey(key)){changed=true;continue}
+    nextRecent[key]=ts;
+   }
+   const nextGames={};
+   for(const [key,details] of Object.entries(state.games)){
+    if(isDeletedKey(key)){changed=true;continue}
+    nextGames[key]=details;
+   }
+   if(changed){
+    await writeLibraryState({favorites:nextFavorites,recent:nextRecent,games:nextGames});
+   }
+  }
   async function removeFile(id){
+   const existing=await getRecordById(id);
    const db=await openDb(),transaction=db.transaction(STORE,'readwrite');
    transaction.objectStore(STORE).delete(id);await transactionDone(transaction);
+   selectedFileIds.delete(id);
+   if(existing){
+    const key=libraryKey(existing);
+    if(key)await pruneOrphanedLibraryState([key],[]).catch(()=>{});
+   }
    window.dispatchEvent(new CustomEvent('library-updated'));
+  }
+  async function removeFolder(path){
+   const folderPath=normalizePath(path);
+   if(!folderPath)return;
+   const prefix=folderPath.toLowerCase()+'/';
+   const records=(await getFolderRecords(prefix)).filter(record=>record.normalizedPath.startsWith(prefix));
+   if(!records.length){
+    msg('No stored files found in '+folderPath+'.',false,'warn');
+    return;
+   }
+   const activeCount=records.filter(record=>!record.superseded).length||records.length;
+   if(!window.confirm('Delete folder "'+folderPath+'" and its '+activeCount+' file'+(activeCount===1?'':'s')+' from this browser? This cannot be undone.'))return;
+   const db=await openDb(),transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
+   records.forEach(record=>{
+    store.delete(record.id);
+    selectedFileIds.delete(record.id);
+   });
+   await transactionDone(transaction);
+   await pruneOrphanedLibraryState(records.map(record=>libraryKey(record)).filter(Boolean),[prefix]).catch(()=>{});
+   window.dispatchEvent(new CustomEvent('library-updated'));
+   msg('Deleted folder '+folderPath+' ('+activeCount+' file'+(activeCount===1?'':'s')+').');
   }
   async function getRecordFile(record){
    let resolved=record;
@@ -438,11 +518,24 @@
   }
   async function readLibraryState(){
    const stored=await getMetadata('library-state');
-   return stored&&typeof stored==='object'?{
-    favorites:Array.isArray(stored.favorites)?stored.favorites:[],
-    recent:stored.recent&&typeof stored.recent==='object'?stored.recent:{},
-    games:stored.games&&typeof stored.games==='object'&&!Array.isArray(stored.games)?stored.games:{}
-   }:{favorites:[],recent:{},games:{}};
+   if(!stored||typeof stored!=='object')return{favorites:[],recent:{},games:{}};
+   const cleanRecent={};
+   if(stored.recent&&typeof stored.recent==='object'&&!Array.isArray(stored.recent)){
+    for(const [k,v] of Object.entries(stored.recent)){
+     if(isSafeKey(k))cleanRecent[k]=v;
+    }
+   }
+   const cleanGames={};
+   if(stored.games&&typeof stored.games==='object'&&!Array.isArray(stored.games)){
+    for(const [k,v] of Object.entries(stored.games)){
+     if(isSafeKey(k)&&v&&typeof v==='object'&&!Array.isArray(v))cleanGames[k]=v;
+    }
+   }
+   return{
+    favorites:Array.isArray(stored.favorites)?stored.favorites.filter(isSafeKey):[],
+    recent:cleanRecent,
+    games:cleanGames
+   };
   }
   async function writeLibraryState(state){
    cachedState=state;
@@ -470,9 +563,10 @@
    event.preventDefault();
    if(!detailsRecord)return;
    const statusEl=$('game-details-status'),file=$('game-details-cover').files?.[0],key=libraryKey(detailsRecord);
+   if(!key){statusEl.textContent='This item has an invalid library key.';return}
    if(file&&(file.size>12*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))){statusEl.textContent='Choose a PNG, JPEG, WebP, or GIF cover no larger than 12 MB.';return}
    try{
-    const state=await readLibraryState(),previous=state.games[key]||{},title=$('game-details-name').value.trim().slice(0,120);
+    const state=await readLibraryState(),previous=Object.prototype.hasOwnProperty.call(state.games,key)?state.games[key]:{},title=$('game-details-name').value.trim().slice(0,120);
     const game={title,tags:metadataTokens($('game-details-tags').value),collections:metadataTokens($('game-details-collections').value)};
     if($('game-details-remove-cover').checked)game.coverBlob=null;
     else if(file)game.coverBlob=file;
@@ -483,14 +577,18 @@
    }catch(error){statusEl.textContent='Could not save game details: '+error.message;window.__retrotitlesLog?.('error','Could not save game details: '+error.message,'library')}
   }
   async function markPlayed(record){
+   const key=libraryKey(record);
+   if(!key)return;
    const state=cachedState||await readLibraryState();
-   state.recent[libraryKey(record)]=Date.now();
+   state.recent[key]=Date.now();
    cachedState=state;
    writeLibraryState(state).catch(error=>window.__retrotitlesLog?.('warn','Could not save recent timestamp: '+error.message,'library'));
    refresh({forceDb:false}).catch(()=>{});
   }
   async function toggleFavorite(record){
-   const state=await readLibraryState(),key=libraryKey(record),favorites=new Set(state.favorites);
+   const key=libraryKey(record);
+   if(!key)return;
+   const state=await readLibraryState(),favorites=new Set(state.favorites);
    if(favorites.has(key))favorites.delete(key);else favorites.add(key);
    state.favorites=Array.from(favorites);await writeLibraryState(state);await refresh({forceDb:false});
   }
@@ -658,13 +756,33 @@
    }
    document.querySelectorAll('[data-library-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.libraryView===libraryView)));
   }
+  function syncSelectionUI(){
+   list.querySelectorAll('.lp-file-selection[data-file-id]').forEach(checkbox=>{
+    checkbox.checked=selectedFileIds.has(checkbox.dataset.fileId);
+   });
+   list.querySelectorAll('.lp-folder-selection').forEach(checkbox=>{
+    const ids=folderCheckboxIds.get(checkbox)||[];
+    const selectedCount=ids.reduce((count,id)=>count+(selectedFileIds.has(id)?1:0),0);
+    checkbox.disabled=ids.length===0;
+    checkbox.checked=ids.length>0&&selectedCount===ids.length;
+    checkbox.indeterminate=selectedCount>0&&selectedCount<ids.length;
+   });
+   const deleteButton=$('file-delete-selected');
+   if(deleteButton){
+    const count=selectedFileIds.size;
+    deleteButton.disabled=count===0;
+    const label=deleteButton.querySelector('span');
+    if(label)label.textContent=count>0?'Delete selected ('+count+')':'Delete selected';
+   }
+  }
   function fileRow(record,parentNames){
    const row=document.createElement('li');row.className='lp-library-row lp-file-row';
    const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.className='lp-file-selection';
+   checkbox.dataset.fileId=record.id;
    checkbox.checked=selectedFileIds.has(record.id);checkbox.setAttribute('aria-label','Select '+record.path);
    checkbox.addEventListener('change',()=>{
     if(checkbox.checked)selectedFileIds.add(record.id);else selectedFileIds.delete(record.id);
-    $('file-delete-selected').disabled=selectedFileIds.size===0;
+    syncSelectionUI();
    });
    const fileInfo=document.createElement('span');fileInfo.className='lp-file-name';fileInfo.title=record.path;
    const title=document.createElement('span');title.className='lp-file-title';title.textContent=record.name;
@@ -730,12 +848,11 @@
    }
    const currentIds=new Set(records.filter(record=>!record.superseded).map(record=>record.id));
    selectedFileIds.forEach(id=>{if(!currentIds.has(id))selectedFileIds.delete(id)});
-   $('file-delete-selected').disabled=selectedFileIds.size===0;
    const parentNames=new Map(records.map(record=>[record.id,record.name]));
    const expandFolders=$('file-search').value.trim().length>0;
    const root={folders:new Map(),files:[]};
    files.forEach(record=>{
-    const parts=record.path.split('/').filter(Boolean),filename=parts.pop();
+    const parts=normalizePath(record.path).split('/').filter(Boolean),filename=parts.pop();
     let node=root;
     parts.forEach(name=>{
      if(!node.folders.has(name))node.folders.set(name,{name,folders:new Map(),files:[]});
@@ -743,18 +860,36 @@
     });
     node.files.push({...record,name:filename||record.name});
    });
-   const folderCount=node=>{
-    node.fileCount=node.files.length+[...node.folders.values()].reduce((total,child)=>total+folderCount(child),0);
-    return node.fileCount;
+   const computeFolderMeta=node=>{
+    const ids=node.files.map(file=>file.id);
+    for(const child of node.folders.values()){
+     ids.push(...computeFolderMeta(child));
+    }
+    node.allIds=ids;
+    node.fileCount=ids.length;
+    return ids;
    };
-   folderCount(root);
+   computeFolderMeta(root);
    const renderNode=(node,depth=0,prefix='')=>{
     const children=[];
     for(const folder of [...node.folders.values()].sort((a,b)=>a.name.localeCompare(b.name))){
+     const folderPathValue=prefix+folder.name;
      const item=document.createElement('li');item.className='lp-path-item lp-folder-item';
      const details=document.createElement('details');details.className='lp-path-group';details.open=expandFolders;
      const summary=document.createElement('summary');
-     summary.dataset.folderPath=prefix+folder.name;
+     summary.dataset.folderPath=folderPathValue;
+     const folderCheckbox=document.createElement('input');
+     folderCheckbox.type='checkbox';
+     folderCheckbox.className='lp-file-selection lp-folder-selection';
+     folderCheckbox.setAttribute('aria-label','Select folder '+folderPathValue);
+     folderCheckbox.addEventListener('click',event=>event.stopPropagation());
+     folderCheckbox.addEventListener('keydown',event=>{if(event.key===' ')event.stopPropagation()});
+     folderCheckbox.addEventListener('change',()=>{
+      if(folderCheckbox.checked)folder.allIds.forEach(id=>selectedFileIds.add(id));
+      else folder.allIds.forEach(id=>selectedFileIds.delete(id));
+      syncSelectionUI();
+     });
+     folderCheckboxIds.set(folderCheckbox,folder.allIds);
      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
      icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
      const path=document.createElementNS('http://www.w3.org/2000/svg','path');
@@ -763,19 +898,24 @@
      const name=document.createElement('span');name.className='lp-folder-name';name.textContent=folder.name;
      const count=document.createElement('span');count.className='lp-folder-count';
      const total=folder.fileCount;count.textContent=String(total);count.setAttribute('aria-label',total+' file'+(total===1?'':'s'));
-     summary.append(icon,name,count);
+     summary.append(folderCheckbox,icon,name,count);
      const nested=document.createElement('ul');nested.className='lp-path-children';
-     nested.append(...renderNode(folder,depth+1,prefix+folder.name+'/'));
+     nested.append(...renderNode(folder,depth+1,folderPathValue+'/'));
      details.append(summary,nested);
-     const play=makeButton('Play','Play folder '+folder.name,()=>openFolderRecord(summary.dataset.folderPath,play).catch(error=>msg('Could not play folder: '+error.message,false,'error')),'play');
+     const folderActions=document.createElement('div');folderActions.className='lp-folder-actions';
+     const play=makeButton('Play','Play folder '+folder.name,()=>openFolderRecord(folderPathValue,play).catch(error=>msg('Could not play folder: '+error.message,false,'error')),'play');
      play.classList.add('lp-folder-play');
-     item.append(details,play);children.push(item);
+     const removeFolderBtn=makeButton('Remove','Delete folder '+folderPathValue,()=>removeFolder(folderPathValue).catch(error=>msg('Could not delete folder: '+error.message,false,'error')),'trash-2');
+     removeFolderBtn.classList.add('lp-folder-remove','lp-danger-ghost');
+     folderActions.append(play,removeFolderBtn);
+     item.append(details,folderActions);children.push(item);
     }
     node.files.sort((a,b)=>a.name.localeCompare(b.name)).forEach(record=>children.push(fileRow(record,parentNames)));
     return children;
    };
    list.classList.add('lp-file-tree');
    list.replaceChildren(...renderNode(root));
+   syncSelectionUI();
    const linkedCount=files.filter(record=>record.hasHandle||record.handleRef).length,savedCount=files.length-linkedCount;
    status.textContent=files.length
     ?files.length+' files indexed here: '+linkedCount+' linked to device files and '+savedCount+' saved as offline copies. Nothing is uploaded.'
@@ -812,9 +952,14 @@
    const ids=Array.from(selectedFileIds);
    if(!ids.length)return;
    if(!window.confirm('Delete '+ids.length+' selected file'+(ids.length===1?'':'s')+' from this browser? This cannot be undone.'))return;
+   const idSet=new Set(ids);
+   const deletedKeys=(cachedRecords||[]).filter(record=>idSet.has(record.id)).map(record=>libraryKey(record)).filter(Boolean);
    const db=await openDb(),transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
    ids.forEach(id=>store.delete(id));await transactionDone(transaction);
-   selectedFileIds.clear();window.dispatchEvent(new CustomEvent('library-updated'));
+   selectedFileIds.clear();
+   await pruneOrphanedLibraryState(deletedKeys,[]).catch(()=>{});
+   window.dispatchEvent(new CustomEvent('library-updated'));
+   msg('Deleted '+ids.length+' selected file'+(ids.length===1?'':'s')+'.');
   }
   async function rebuildIndex(){
    const records=await getAllRecords(),db=await openDb(),updates=[];

@@ -143,10 +143,13 @@
     segaGG: 'pixel-raw'
   };
 
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const isSafeKey = k => typeof k === 'string' && k.length > 0 && !FORBIDDEN_KEYS.has(k);
+
   function pickKeys(obj, keys) {
     const out = {};
     for (const k of keys) {
-      if (obj && obj[k] !== undefined) out[k] = obj[k];
+      if (obj && Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined) out[k] = obj[k];
     }
     return out;
   }
@@ -157,9 +160,14 @@
       if (!raw) return { global: { ...DEFAULT_CONFIG }, systemPresets: {} };
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return { global: { ...DEFAULT_CONFIG }, systemPresets: {} };
-      const sysMap = parsed.systemPresets && typeof parsed.systemPresets === 'object' && !Array.isArray(parsed.systemPresets)
-        ? { ...parsed.systemPresets }
-        : {};
+      const sysMap = {};
+      if (parsed.systemPresets && typeof parsed.systemPresets === 'object' && !Array.isArray(parsed.systemPresets)) {
+        for (const [k, v] of Object.entries(parsed.systemPresets)) {
+          if (isSafeKey(k) && v && typeof v === 'object' && !Array.isArray(v)) {
+            sysMap[k] = pickKeys(v, VISUAL_KEYS);
+          }
+        }
+      }
       const globalPart = parsed.global && typeof parsed.global === 'object' ? parsed.global : parsed;
       return {
         global: { ...DEFAULT_CONFIG, ...pickKeys(globalPart, [...VISUAL_KEYS, ...GLOBAL_KEYS]) },
@@ -563,10 +571,10 @@
 
     resolveEffectiveConfig(system = this.activeSystem) {
       const g = { ...DEFAULT_CONFIG, ...this.store.global };
-      if (!system || !g.autoSystemPresets) return g;
-      const saved = this.store.systemPresets?.[system];
+      if (!isSafeKey(system) || !g.autoSystemPresets) return g;
+      const saved = Object.prototype.hasOwnProperty.call(this.store.systemPresets, system) ? this.store.systemPresets[system] : null;
       if (saved && typeof saved === 'object') {
-        if (saved.preset && PRESETS[saved.preset]) {
+        if (saved.preset && Object.prototype.hasOwnProperty.call(PRESETS, saved.preset)) {
           return { ...g, ...PRESETS[saved.preset], ...pickKeys(saved, VISUAL_KEYS) };
         }
         return { ...g, ...pickKeys(saved, VISUAL_KEYS) };
@@ -575,7 +583,7 @@
         // Keep iOS WebKit safely in native/lightweight mode unless user explicitly picks a preset
         return g;
       }
-      const recPreset = SYSTEM_DEFAULT_PRESETS[system];
+      const recPreset = Object.prototype.hasOwnProperty.call(SYSTEM_DEFAULT_PRESETS, system) ? SYSTEM_DEFAULT_PRESETS[system] : null;
       if (recPreset && PRESETS[recPreset]) {
         return { ...g, ...PRESETS[recPreset], preset: recPreset };
       }
@@ -584,18 +592,18 @@
 
     getSystemProfileInfo() {
       const sys = this.activeSystem;
-      if (!sys) return { system: '', autoEnabled: Boolean(this.config.autoSystemPresets), source: 'global' };
+      if (!isSafeKey(sys)) return { system: '', autoEnabled: Boolean(this.config.autoSystemPresets), source: 'global' };
       if (!this.config.autoSystemPresets) return { system: sys, autoEnabled: false, source: 'global' };
-      if (this.store.systemPresets?.[sys]) return { system: sys, autoEnabled: true, source: 'saved' };
+      if (Object.prototype.hasOwnProperty.call(this.store.systemPresets, sys)) return { system: sys, autoEnabled: true, source: 'saved' };
       if (isIOSWebKit()) return { system: sys, autoEnabled: true, source: 'global' };
-      if (SYSTEM_DEFAULT_PRESETS[sys]) return { system: sys, autoEnabled: true, source: 'recommended' };
+      if (Object.prototype.hasOwnProperty.call(SYSTEM_DEFAULT_PRESETS, sys)) return { system: sys, autoEnabled: true, source: 'recommended' };
       return { system: sys, autoEnabled: true, source: 'global' };
     }
 
     setActiveSystem(system) {
       const nextSys = String(system || '').trim();
-      this.activeSystem = nextSys;
-      this.config = this.resolveEffectiveConfig(nextSys);
+      this.activeSystem = isSafeKey(nextSys) ? nextSys : '';
+      this.config = this.resolveEffectiveConfig(this.activeSystem);
       this.needsRedraw = true;
       this.lastLayoutKey = '';
       this.lastCssStateKey = '';
@@ -606,7 +614,7 @@
 
     resetSystemPreset(system = this.activeSystem) {
       const target = String(system || '').trim();
-      if (target && this.store.systemPresets?.[target]) {
+      if (isSafeKey(target) && Object.prototype.hasOwnProperty.call(this.store.systemPresets, target)) {
         delete this.store.systemPresets[target];
         writeStore(this.store);
       }
@@ -641,18 +649,18 @@
       }
 
       if (hasVisualChange) {
-        const baseVisual = this.activeSystem && this.store.global.autoSystemPresets
+        const baseVisual = isSafeKey(this.activeSystem) && this.store.global.autoSystemPresets
           ? pickKeys(this.resolveEffectiveConfig(this.activeSystem), VISUAL_KEYS)
           : pickKeys(this.store.global, VISUAL_KEYS);
 
         let nextVisual;
-        if (patch.preset && PRESETS[patch.preset]) {
+        if (patch.preset && Object.prototype.hasOwnProperty.call(PRESETS, patch.preset)) {
           nextVisual = { ...baseVisual, ...PRESETS[patch.preset], preset: patch.preset };
         } else {
           nextVisual = { ...baseVisual, ...pickKeys(patch, VISUAL_KEYS), preset: 'custom' };
         }
 
-        if (this.activeSystem && this.store.global.autoSystemPresets) {
+        if (isSafeKey(this.activeSystem) && this.store.global.autoSystemPresets) {
           this.store.systemPresets[this.activeSystem] = nextVisual;
         } else {
           Object.assign(this.store.global, nextVisual);

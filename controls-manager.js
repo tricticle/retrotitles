@@ -291,6 +291,26 @@
     return def;
   }
 
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const isSafeKey = k => typeof k === 'string' && k.length > 0 && !FORBIDDEN_KEYS.has(k);
+
+  function sanitizePrefs(raw, base = DEFAULT_PREFS) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const out = {
+      movementMode: Object.prototype.hasOwnProperty.call(src, 'movementMode') ? src.movementMode : base.movementMode,
+      mirrorStickAndDpad: Object.prototype.hasOwnProperty.call(src, 'mirrorStickAndDpad') ? Boolean(src.mirrorStickAndDpad) : Boolean(base.mirrorStickAndDpad),
+      bridgePhysicalInput: Object.prototype.hasOwnProperty.call(src, 'bridgePhysicalInput') ? Boolean(src.bridgePhysicalInput) : Boolean(base.bridgePhysicalInput),
+      joystickAsAnalogGamepad: Object.prototype.hasOwnProperty.call(src, 'joystickAsAnalogGamepad') ? Boolean(src.joystickAsAnalogGamepad) : Boolean(base.joystickAsAnalogGamepad),
+      touchOnlyMode: Object.prototype.hasOwnProperty.call(src, 'touchOnlyMode') ? Boolean(src.touchOnlyMode) : Boolean(base.touchOnlyMode),
+      hapticFeedback: Object.prototype.hasOwnProperty.call(src, 'hapticFeedback') ? Boolean(src.hapticFeedback) : Boolean(base.hapticFeedback),
+      deadzone: Object.prototype.hasOwnProperty.call(src, 'deadzone') ? src.deadzone : base.deadzone
+    };
+    if (!['both', 'joystick', 'dpad'].includes(out.movementMode)) out.movementMode = base.movementMode || 'both';
+    const dz = Number(out.deadzone);
+    out.deadzone = Math.max(0.05, Math.min(0.45, Number.isFinite(dz) ? dz : DEFAULT_PREFS.deadzone));
+    return out;
+  }
+
   function readStorage(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -311,32 +331,28 @@
 
   function readPrefs() {
     const saved = readStorage(STORAGE_KEYS.prefs, {});
-    const prefs = { ...DEFAULT_PREFS, ...(saved && typeof saved === 'object' ? saved : {}) };
-    if (!['both', 'joystick', 'dpad'].includes(prefs.movementMode)) prefs.movementMode = 'both';
-    prefs.deadzone = Math.max(0.05, Math.min(0.45, Number(prefs.deadzone) || DEFAULT_PREFS.deadzone));
-    prefs.mirrorStickAndDpad = prefs.mirrorStickAndDpad !== false;
-    prefs.bridgePhysicalInput = prefs.bridgePhysicalInput !== false;
-    prefs.joystickAsAnalogGamepad = prefs.joystickAsAnalogGamepad !== false;
-    prefs.touchOnlyMode = prefs.touchOnlyMode === true;
-    return prefs;
+    return sanitizePrefs(saved, DEFAULT_PREFS);
   }
 
   function savePrefs(next) {
-    const merged = { ...readPrefs(), ...next };
+    const merged = sanitizePrefs(next, readPrefs());
     writeStorage(STORAGE_KEYS.prefs, merged);
     return merged;
   }
 
   function scopeStorageKey(scope, playerIndex = 0) {
-    const base = scope || 'default';
-    return playerIndex > 0 ? base + ':p' + playerIndex : base;
+    const rawBase = typeof scope === 'string' && isSafeKey(scope) ? scope : 'default';
+    const base = isSafeKey(rawBase) ? rawBase : 'default';
+    const p = Number.isInteger(playerIndex) && playerIndex > 0 ? playerIndex : 0;
+    return p > 0 ? base + ':p' + p : base;
   }
 
   function resolvePlayerMapping(allMappings, scope = 'default', fallbackSystem = '', playerIndex = 0) {
-    const store = allMappings || {};
-    const defScope = store[scopeStorageKey('default', playerIndex)] || {};
-    const sysScope = fallbackSystem ? (store[scopeStorageKey(fallbackSystem, playerIndex)] || {}) : {};
-    const curScope = scope && scope !== 'default' ? (store[scopeStorageKey(scope, playerIndex)] || {}) : {};
+    const store = allMappings && typeof allMappings === 'object' ? allMappings : {};
+    const getScope = key => (isSafeKey(key) && Object.prototype.hasOwnProperty.call(store, key) && store[key] && typeof store[key] === 'object') ? store[key] : {};
+    const defScope = getScope(scopeStorageKey('default', playerIndex));
+    const sysScope = fallbackSystem ? getScope(scopeStorageKey(fallbackSystem, playerIndex)) : {};
+    const curScope = scope && scope !== 'default' ? getScope(scopeStorageKey(scope, playerIndex)) : {};
 
     const resolved = {};
     for (const action of ACTIONS) {
