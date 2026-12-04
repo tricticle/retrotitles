@@ -176,7 +176,7 @@
 
     return {
       secureContext: Boolean(window.isSecureContext),
-      serviceWorker: 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller || navigator.serviceWorker.ready),
+      serviceWorker: 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller),
       crossOriginIsolated: Boolean(window.crossOriginIsolated),
       sharedArrayBuffer: typeof SharedArrayBuffer === 'function',
       webgl2: Boolean(gl2),

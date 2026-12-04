@@ -587,6 +587,7 @@
       if (!sys) return { system: '', autoEnabled: Boolean(this.config.autoSystemPresets), source: 'global' };
       if (!this.config.autoSystemPresets) return { system: sys, autoEnabled: false, source: 'global' };
       if (this.store.systemPresets?.[sys]) return { system: sys, autoEnabled: true, source: 'saved' };
+      if (isIOSWebKit()) return { system: sys, autoEnabled: true, source: 'global' };
       if (SYSTEM_DEFAULT_PRESETS[sys]) return { system: sys, autoEnabled: true, source: 'recommended' };
       return { system: sys, autoEnabled: true, source: 'global' };
     }

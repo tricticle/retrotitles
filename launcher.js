@@ -322,11 +322,19 @@ const wrapJS = js => HEAD + '<style>html,body{margin:0;height:100%;background:#0
 
 const swfPage = (source, streamed = false, runtimeUrl = 'runtime/ruffle/ruffle.js', objectUrl = false) => {
   const absRuntimeUrl = new URL(runtimeUrl, location.href).href;
+  const absPublicPath = absRuntimeUrl.slice(0, absRuntimeUrl.lastIndexOf('/') + 1);
   const failure = 'Could not load Ruffle runtime from ' + absRuntimeUrl;
   const loadArg = (streamed || objectUrl)
     ? '{url:' + JSON.stringify(source) + '}'
     : '{data:Uint8Array.from(atob(' + JSON.stringify(source) + '),c=>c.charCodeAt(0))}';
-  return HEAD + '<style>html,body{margin:0;height:100%;background:#080a0e}#c{width:100%;height:100%}</style><script src="' + absRuntimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.body.textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><div id="c"></div><script>\naddEventListener("load",()=>{const p=RufflePlayer.newest().createPlayer();p.style.cssText="width:100%;height:100%";document.getElementById("c").appendChild(p);p.ruffle().load(' + loadArg + ')});\n<\/script></body></html>';
+  const ruffleCfg = JSON.stringify({
+    publicPath: absPublicPath,
+    autoplay: 'on',
+    unmuteOverlay: 'visible',
+    letterbox: 'on',
+    contextMenu: 'off'
+  });
+  return HEAD + '<style>html,body{margin:0;height:100%;background:#080a0e;overflow:hidden}#c{width:100%;height:100%}</style><script>window.RufflePlayer=window.RufflePlayer||{};window.RufflePlayer.config=Object.assign(' + ruffleCfg + ',window.RufflePlayer.config||{});<\/script><script src="' + absRuntimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.body.textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><div id="c"></div><script>\naddEventListener("load",()=>{try{const p=RufflePlayer.newest().createPlayer();p.style.cssText="width:100%;height:100%";document.getElementById("c").appendChild(p);p.ruffle().load(' + loadArg + ')}catch(err){document.body.textContent="Failed to initialize Flash player: "+(err&&err.message||err)}});\n<\/script></body></html>';
 };
 
 const fallbackShaders = ['2xScaleHQ.glslp', '4xScaleHQ.glslp', 'sabr', 'crt-aperture.glslp', 'crt-easymode.glslp', 'crt-geom.glslp', 'crt-mattias.glslp', 'crt-beam', 'crt-caligari', 'crt-lottes', 'crt-zfast', 'crt-yeetron', 'bicubic', 'mix-frames'];
@@ -533,9 +541,11 @@ function emulatorOptions(system) {
 
 async function checkRuntimeAssets(system, cores) {
   let root = await resolveRuntimeRoot();
-  const useThreadedCores = requiresSharedArrayBuffer(system) && Boolean(window.crossOriginIsolated);
-  const tryProbeCores = async baseRoot => {
-    const corePaths = cores.map(core => baseRoot + 'cores/' + core + (useThreadedCores ? '-thread' : '') + '-wasm.data');
+  const needsThreads = requiresSharedArrayBuffer(system);
+  const isolated = Boolean(window.crossOriginIsolated) && typeof SharedArrayBuffer === 'function';
+  const useThreadedCores = needsThreads && isolated;
+  const tryProbeCores = async (baseRoot, threaded = useThreadedCores) => {
+    const corePaths = cores.map(core => baseRoot + 'cores/' + core + (threaded ? '-thread' : '') + '-wasm.data');
     const found = [];
     for (const path of corePaths) {
       const url = runtimeAssetUrl(path);
@@ -551,13 +561,21 @@ async function checkRuntimeAssets(system, cores) {
     return found;
   };
 
-  let available = await tryProbeCores(root);
+  let available = await tryProbeCores(root, useThreadedCores);
   if (!available.length && root.startsWith('runtime/')) {
     window.__retrotitlesLog?.('warn', 'Local core unavailable for ' + system + '; trying CDN fallback.', 'runtime');
     root = 'https://cdn.emulatorjs.net/stable/data/';
-    available = await tryProbeCores(root);
+    available = await tryProbeCores(root, useThreadedCores);
   }
-  if (!available.length) throw new Error('Could not load emulator core for ' + system + '. Check Setup & Runtimes.');
+  if (!available.length) {
+    if (needsThreads && !isolated) {
+      const threadedExists = (await tryProbeCores(await resolveRuntimeRoot(), true)).length > 0;
+      if (threadedExists) {
+        throw new Error(system.toUpperCase() + ' requires cross-origin isolation (SharedArrayBuffer). Open RetroTitles directly over HTTPS or localhost rather than an unisolated embed.');
+      }
+    }
+    throw new Error('Could not load emulator core for ' + system + '. Check Setup & Runtimes.');
+  }
   return { root, available };
 }
 
@@ -1122,12 +1140,14 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     '.ejs_virtualGamepad_bottom .b_start,.ejs_virtualGamepad_bottom .b_reset{left:62px!important}' +
     '.ejs_virtualGamepad_bottom .b_speed_fast,.ejs_virtualGamepad_bottom .b_speed_slow{display:none!important}' +
     '.ejs_virtualGamepad_top{top:6px!important;bottom:auto!important}' +
-    '.ejs_virtualGamepad_left .b_l,.ejs_virtualGamepad_top .b_l{top:-140px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
-    '.ejs_virtualGamepad_right .b_r,.ejs_virtualGamepad_top .b_r{top:-140px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
+    '.ejs_virtualGamepad_top .b_l,.ejs_virtualGamepad_top .b_r{top:2px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
+    '.ejs_virtualGamepad_left .b_l,.ejs_virtualGamepad_left .b_l2{top:-38px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
+    '.ejs_virtualGamepad_right .b_r,.ejs_virtualGamepad_right .b_r2{top:-38px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
     '}';
 
+  const absRoot = /^(?:https?:)?\/\//i.test(root) ? root : new URL(root, location.href).href;
   const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
-  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
+  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(absRoot) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
 }
 
 async function prepareRom(source, system, title, streamed, loadId) {
@@ -1144,8 +1164,9 @@ async function prepareRom(source, system, title, streamed, loadId) {
 
 const pyPage = (code, runtimeUrl = 'runtime/pyodide/pyodide.js') => {
   const absRuntimeUrl = new URL(runtimeUrl, location.href).href;
+  const absIndexUrl = absRuntimeUrl.slice(0, absRuntimeUrl.lastIndexOf('/') + 1);
   const failure = 'Could not load Pyodide runtime from ' + absRuntimeUrl;
-  return HEAD + '<style>html,body{margin:0;background:#0e1015;color:#e8ecf2;font:13px ui-monospace,monospace}canvas{display:block;margin:0 auto;max-width:100%;background:#000}pre{margin:8px;white-space:pre-wrap}</style><script src="' + absRuntimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.getElementById("o").textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><canvas id="cv" width="800" height="600"></canvas><pre id="o">Loading Python…\n</pre><script>\nconst CODE=' + JSON.stringify(code).replace(/</g, '\\u003c') + ';\n(async()=>{const o=document.getElementById("o");const w=t=>o.textContent+=t+"\\n";try{const py=await loadPyodide({stdout:w,stderr:w});py.canvas.setCanvas2D(document.getElementById("cv"));await py.loadPackagesFromImports(CODE);o.textContent="";await py.runPythonAsync(CODE)}catch(e){w(String(e))}})();\n<\/script></body></html>';
+  return HEAD + '<style>html,body{margin:0;background:#0e1015;color:#e8ecf2;font:13px ui-monospace,monospace}canvas{display:block;margin:0 auto;max-width:100%;max-height:calc(100dvh - 16px);height:auto;background:#000}pre{margin:8px;white-space:pre-wrap}</style><script src="' + absRuntimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.getElementById("o").textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><canvas id="cv" width="800" height="600"></canvas><pre id="o">Loading Python…\n</pre><script>\nconst CODE=' + JSON.stringify(code).replace(/</g, '\\u003c') + ';const INDEX_URL=' + JSON.stringify(absIndexUrl) + ';\n(async()=>{const o=document.getElementById("o");const w=t=>o.textContent+=t+"\\n";try{const py=await loadPyodide({indexURL:INDEX_URL,stdout:w,stderr:w});py.canvas.setCanvas2D(document.getElementById("cv"));try{await py.loadPackagesFromImports(CODE)}catch(impErr){w("Package lookup skipped: "+impErr.message)}o.textContent="";await py.runPythonAsync(CODE)}catch(e){w(String(e))}})();\n<\/script></body></html>';
 };
 
 const norm = p => { const o = []; p.replace(/\\/g, '/').split('/').forEach(s => { if (s === '..') o.pop(); else if (s && s !== '.') o.push(s); }); return o.join('/'); };
@@ -2786,7 +2807,7 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
     audioPill.type = 'button';
     audioPill.className = 'rt-audio-unlock';
     audioPill.textContent = 'Tap to enable sound';
-    audioPill.style.cssText = 'position:fixed;z-index:2147483647;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);padding:8px 14px;border:1px solid rgba(240,180,76,.65);border-radius:999px;background:rgba(14,16,21,.92);color:#f0b44c;font:600 12px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.55);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation';
+    audioPill.style.cssText = 'position:fixed;z-index:2147483647;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);padding:8px 14px;border:1px solid rgba(240,180,76,.65);border-radius:8px;background:rgba(14,16,21,.92);color:#f0b44c;font:600 12px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.55);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation';
     audioPill.addEventListener('click', ev => {
       ev.stopPropagation();
       unlockAllAudio();
@@ -2925,6 +2946,20 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
         };
         wrappedSetAttr.__rtOggWrapped = true;
         Element.prototype.setAttribute = wrappedSetAttr;
+      }
+      if (typeof window.Audio === 'function' && !window.Audio.__rtOggWrapped) {
+        const OrigAudio = window.Audio;
+        const WrappedAudio = function (src) {
+          const el = new OrigAudio();
+          if (src !== undefined && src !== null && src !== '') {
+            el.src = String(src);
+          }
+          return el;
+        };
+        WrappedAudio.prototype = OrigAudio.prototype;
+        try { Object.setPrototypeOf(WrappedAudio, OrigAudio); } catch (e) {}
+        WrappedAudio.__rtOggWrapped = true;
+        window.Audio = WrappedAudio;
       }
     }
 
@@ -4137,6 +4172,16 @@ async function ensureStreamServiceWorker(timeoutMessage) {
     }), 15000, timeoutMessage).catch(() => {});
   }
   await withTimeout(navigator.serviceWorker.ready, 20000, timeoutMessage);
+  if (!navigator.serviceWorker.controller) {
+    await withTimeout(new Promise(resolve => {
+      if (navigator.serviceWorker.controller) { resolve(); return; }
+      const onCtrl = () => {
+        navigator.serviceWorker.removeEventListener('controllerchange', onCtrl);
+        resolve();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', onCtrl);
+    }), 1200, '').catch(() => {});
+  }
 }
 
 function notifySwActiveStream(streamId) {
@@ -4210,7 +4255,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   const cache = new Map();
   const syncMap = new Map();
   let syncBytesTotal = 0;
-  const MAX_SYNC_FILE_BYTES = 512 * 1024;
+  const MAX_SYNC_FILE_BYTES = 1024 * 1024;
   const MAX_SYNC_TOTAL_BYTES = 24 * 1024 * 1024;
   const isWwwBase = /(?:^|\/)www\/$/i.test(base);
   const resolveEntry = (rawPath, isNavigate = false) => {
@@ -4260,7 +4305,13 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
       syncDataCandidates.push([key.toLowerCase(), entry]);
     }
   });
-  for (let i = 0; i < syncDataCandidates.length && i < 600 && syncBytesTotal < MAX_SYNC_TOTAL_BYTES; i += 16) {
+  syncDataCandidates.sort((a, b) => {
+    const aIsMap = /(?:^|\/)map\d+\.json$/i.test(a[0]);
+    const bIsMap = /(?:^|\/)map\d+\.json$/i.test(b[0]);
+    if (aIsMap !== bIsMap) return aIsMap ? 1 : -1;
+    return a[0].length - b[0].length;
+  });
+  for (let i = 0; i < syncDataCandidates.length && i < 2000 && syncBytesTotal < MAX_SYNC_TOTAL_BYTES; i += 16) {
     if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
     const slice = syncDataCandidates.slice(i, i + 16);
     await Promise.all(slice.map(async ([keyLower, entry]) => {
@@ -4457,7 +4508,11 @@ async function loadFolder(files, paths = [], requestedLoadId = 0) {
       }
       throw new Error('No start page (index.html) or recognized ROM was found in this folder.');
     }
-    if (!canSW()) throw new Error('Folder mode needs HTTPS or localhost.');
+    if (!canSW()) {
+      throw new Error(isIOSWebKit()
+        ? 'Multi-file folder streaming needs Service Workers. On iPhone/iPad, open RetroTitles in Safari over HTTPS/localhost.'
+        : 'Folder mode needs HTTPS or localhost.');
+    }
     const streamed = await streamFrom(entries, loadId, streamIndex);
     if (!streamed || loadId !== loadSequence) return;
     msg('Streaming folder (' + files.length + ' files).');
@@ -5085,7 +5140,14 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
     }
     const effectiveThreshold = isIOSWebKit() ? 8 * 1024 * 1024 : STREAM_THRESHOLD;
     if (selectedCore && file.size >= effectiveThreshold) {
-      throw new Error('Streaming large ROM files needs HTTPS or localhost.');
+      const blobUrl = createGameObjectURL(file);
+      html = addCtl(await prepareRom(blobUrl, selectedCore, titleName, true, loadId), false);
+      if (loadId !== loadSequence) return;
+      portable = false;
+      msg('Ready (' + sizeLabel(file.size) + ') — local object stream.');
+      showIsolationWarning(selectedCore);
+      show(true);
+      return;
     }
     if (ext === 'swf' && canSW() && (file.size >= 4 * 1024 * 1024 || isIOSWebKit())) {
       if (!await streamLocalFile(file, loadId) || loadId !== loadSequence) return;
@@ -5097,13 +5159,18 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       return;
     }
     if (archiveZip && file.size >= effectiveThreshold) {
-      if (!canSW()) throw new Error('Large ZIP files require streaming.');
+      if (!canSW()) {
+        throw new Error(isIOSWebKit()
+          ? 'Large ZIP builds need Service Workers. On iPhone/iPad, open RetroTitles in Safari over HTTPS/localhost.'
+          : 'Large ZIP files require HTTPS or localhost streaming.');
+      }
       const streamed = await tryStream(file, loadId, entries);
       if (loadId !== loadSequence) return;
       if (!streamed) throw new Error('Could not stream ZIP.');
       msg('Streaming ' + file.name + '.'); showStream(); return;
     }
-    if (ext === 'rar' && file.size >= effectiveThreshold) throw new Error('Large RAR files must be unpacked locally and opened via Folder mode.');
+    const rarThreshold = isIOSWebKit() ? 32 * 1024 * 1024 : 128 * 1024 * 1024;
+    if (ext === 'rar' && file.size >= rarThreshold) throw new Error('Large RAR files must be unpacked locally and opened via Folder mode.');
     if (archiveZip && !$('sf').checked) {
       const streamed = await tryStream(file, loadId, entries);
       if (loadId !== loadSequence) return;
@@ -5116,10 +5183,36 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
     } else if (ext === 'rar') {
       const archiveBuffer = await readFileBuffer(file, loadId, 'Reading RAR archive');
       const rarEntries = await extractRarEntries(archiveBuffer, loadId);
+      if (loadId !== loadSequence) return;
       if (await openArchiveGame(rarEntries, selectedCore, loadId)) return;
-      if (!findStreamIndex(rarEntries.map(entry => entry.name))) {
+      const rarNames = rarEntries.map(entry => entry.name);
+      if (isDesktopRpgMaker(rarNames)) throw new Error(desktopRpgMakerMessage);
+      const rpgProject = inspectRpgMaker(rarNames);
+      if (rpgProject?.missing.length) throw new Error(rpgProject.name + ' export incomplete. Missing: ' + rpgProject.missing.join(', '));
+      if (rpgProject) {
+        const missingScripts = await findMissingRpgMakerScripts(rarEntries, rpgProject.index);
+        if (loadId !== loadSequence) return;
+        if (missingScripts.length) throw new Error(rpgProject.name + ' missing scripts: ' + missingScripts.join(', '));
+      }
+      const rarEngine = engineWebExport(rarEntries);
+      const rarIndex = rpgProject?.index || rarEngine?.index || findStreamIndex(rarNames);
+      if (!rarIndex) {
         msg('No supported ROM or browser build was found in this RAR.', false, 'warn');
         return;
+      }
+      const rarModuleBuild = await zipRequiresStreaming(rarEntries, rarIndex);
+      if (loadId !== loadSequence) return;
+      if (canSW() && (rpgProject || rarEngine || rarModuleBuild || file.size >= 4 * 1024 * 1024 || isIOSWebKit())) {
+        const streamed = await streamFrom(rarEntries, loadId, rarIndex);
+        if (!streamed || loadId !== loadSequence) return;
+        msg('Streaming ' + (rpgProject?.name || rarEngine?.name || 'RAR build') + ' from ' + file.name + '.');
+        showStream();
+        return;
+      }
+      if (rpgProject || rarEngine || rarModuleBuild) {
+        throw new Error(isIOSWebKit()
+          ? 'This RAR build requires Service Workers. Open RetroTitles in Safari on iPhone/iPad over HTTPS/localhost.'
+          : (rpgProject?.name || rarEngine?.name || 'JavaScript module') + ' builds require HTTPS/localhost streaming.');
       }
       const rarFiles = {};
       for (const entry of rarEntries) {

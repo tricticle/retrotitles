@@ -1359,7 +1359,7 @@ svg {
   z-index: 2;
   display: block;
   width: 100%;
-  height: min(64vh, 640px);
+  height: min(64dvh, 640px);
   min-height: 360px;
   border: 0;
   background: transparent;
@@ -2345,6 +2345,7 @@ svg {
   background: var(--bg-surface);
   color: var(--text-primary);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .hub-compact-dialog {
@@ -2509,8 +2510,10 @@ svg {
 
 .lp-console-output {
   min-height: 140px;
-  max-height: 45vh;
+  max-height: 45dvh;
   overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
