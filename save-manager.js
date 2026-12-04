@@ -185,9 +185,10 @@
   async function downloadBrowserSave(key){
    const value=await getBrowserSave(key);
    if(!value)throw new Error('This browser save is no longer available.');
-   const url=URL.createObjectURL(new Blob([saveBytes(value)],{type:'application/octet-stream'}));
-   const link=document.createElement('a');link.href=url;link.download=key;link.click();
-   setTimeout(()=>URL.revokeObjectURL(url),1000);msg('Downloaded '+key+'. Keep this file as a backup.');
+   const blob=new Blob([saveBytes(value)],{type:'application/octet-stream'});
+   if(window.__retrotitlesDownloadBlob){await window.__retrotitlesDownloadBlob(blob,key);}
+   else{const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=key;document.body.appendChild(link);link.click();setTimeout(()=>{link.remove();URL.revokeObjectURL(url)},15000);}
+   msg('Downloaded '+key+'. Keep this file as a backup.');
   }
   async function removeBrowserSave(key){
    if(!window.confirm('Remove '+key+' from this browser? Download a backup first if you may need it later.'))return;

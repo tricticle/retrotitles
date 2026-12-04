@@ -70,7 +70,34 @@
     }
   };
 
-  const DEFAULT_CONFIG = {
+  const isIOSWebKit = () => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const touchPoints = navigator.maxTouchPoints || 0;
+    return /iPad|iPhone|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && touchPoints > 1) ||
+      (/Macintosh/i.test(ua) && touchPoints > 1 && /AppleWebKit/i.test(ua));
+  };
+  const isSafariWebKit = () => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return isIOSWebKit() || (/Safari/i.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|Edg|Android/i.test(ua));
+  };
+
+  window.__retrotitlesIsIOSWebKit = isIOSWebKit;
+  window.__retrotitlesIsSafariWebKit = isSafariWebKit;
+
+  const IOS_DEFAULT_CONFIG = {
+    preset: 'native',
+    ...PRESETS.native,
+    fpsBoost: false,
+    smoothStrength: 65,
+    dprCap: '1x',
+    perfHudMode: 'compact',
+    autoSystemPresets: true
+  };
+
+  const DEFAULT_CONFIG = isIOSWebKit() ? IOS_DEFAULT_CONFIG : {
     preset: 'arcade-hdr',
     ...PRESETS['arcade-hdr'],
     fpsBoost: false,
@@ -544,6 +571,10 @@
         }
         return { ...g, ...pickKeys(saved, VISUAL_KEYS) };
       }
+      if (isIOSWebKit()) {
+        // Keep iOS WebKit safely in native/lightweight mode unless user explicitly picks a preset
+        return g;
+      }
       const recPreset = SYSTEM_DEFAULT_PRESETS[system];
       if (recPreset && PRESETS[recPreset]) {
         return { ...g, ...PRESETS[recPreset], preset: recPreset };
@@ -644,7 +675,7 @@
     syncCaptureFlagToIframe() {
       try {
         const win = this.iframe?.contentWindow;
-        if (win) win.__rtCaptureEnabled = this.config.pipeline === 'webgl2';
+        if (win) win.__rtCaptureEnabled = this.config.pipeline === 'webgl2' && !this.tainted && !this.contextLost;
       } catch (e) {}
     }
 
@@ -657,32 +688,36 @@
           event.preventDefault();
           this.contextLost = true;
           this.restoreSourceVisibility();
+          this.syncCaptureFlagToIframe();
           this.applyCssFilterFallback(true);
         });
         canvas.addEventListener('webglcontextrestored', () => {
           this.contextLost = false;
           this.gl = null;
-          if (this.active && this.hostCanvas === canvas) {
+          if (this.active && this.hostCanvas === canvas && this.config.pipeline === 'webgl2') {
             this.initWebGL(canvas);
+            this.syncCaptureFlagToIframe();
             this.needsRedraw = true;
           }
         });
       }
       this.contextLost = false;
+      const safari = isSafariWebKit();
+      const ios = isIOSWebKit();
       const gl = canvas.getContext('webgl2', {
         alpha: false,
         antialias: false,
         depth: false,
         stencil: false,
-        desynchronized: true,
-        powerPreference: 'high-performance',
-        preserveDrawingBuffer: true
+        desynchronized: !safari,
+        powerPreference: ios ? 'default' : 'high-performance',
+        preserveDrawingBuffer: !ios
       });
       if (!gl) return false;
 
       let colorSpace = 'srgb';
       try {
-        if ('drawingBufferColorSpace' in gl) {
+        if ('drawingBufferColorSpace' in gl && (!ios || this.config.hdrMode === 'cinema-p3')) {
           gl.drawingBufferColorSpace = 'display-p3';
           if (gl.drawingBufferColorSpace === 'display-p3') colorSpace = 'display-p3';
         }
@@ -1066,7 +1101,7 @@
         this.resizeObserver.observe(playerBox);
       }
 
-      if (hostCanvas) this.initWebGL(hostCanvas);
+      if (hostCanvas && this.config.pipeline === 'webgl2') this.initWebGL(hostCanvas);
       this.applyCssFilterFallback(true);
 
       const loop = now => {
@@ -1218,6 +1253,12 @@
         return;
       }
 
+      if (this.config.pipeline === 'webgl2' && !this.gl && this.hostCanvas && !this.contextLost && !this.tainted) {
+        if (!this.initWebGL(this.hostCanvas)) {
+          this.tainted = true;
+        }
+      }
+
       if (this.contextLost || !src || !this.gl || this.gl.isContextLost?.() || this.tainted || this.config.pipeline === 'svg-fallback') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
@@ -1325,11 +1366,11 @@
           this.framesUploaded++;
           this.needsRedraw = true;
         } catch (err) {
-          if (err.name === 'SecurityError') {
-            this.tainted = true;
-            this.restoreSourceVisibility();
-            this.applyCssFilterFallback(true);
-          }
+          this.tainted = true;
+          this.restoreSourceVisibility();
+          this.syncCaptureFlagToIframe();
+          this.applyCssFilterFallback(true);
+          window.__retrotitlesLog?.('warn', 'WebGL2 frame upload failed, switching to fallback renderer: ' + (err?.message || err), 'upscaler');
           return;
         }
       }
@@ -1379,9 +1420,21 @@
         gl.uniform1f(this.uniforms.uBrightness, (this.config.brightness || 100) / 100);
 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        if (this.framesUploaded <= 2) {
+          const glErr = gl.getError();
+          if (glErr !== gl.NO_ERROR) {
+            this.tainted = true;
+            this.restoreSourceVisibility();
+            this.syncCaptureFlagToIframe();
+            this.applyCssFilterFallback(true);
+            window.__retrotitlesLog?.('warn', 'WebGL2 upscaler draw error (' + glErr + '), restored native renderer.', 'upscaler');
+            return;
+          }
+        }
       }
 
-      if (this.framesUploaded > 0) {
+      if (this.framesUploaded > 0 && !this.tainted && !this.contextLost) {
         this.syncOverlayTransparency(src);
       }
 

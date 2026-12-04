@@ -46,12 +46,18 @@ html, body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
   color-scheme: dark;
 }
 
 button, input, select, textarea {
   font: inherit;
   color: inherit;
+}
+
+button, .lp-button, .lp-primary, .hub-rail-btn, .hub-nav-item, .hub-seg-btn {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 svg {
@@ -1368,6 +1374,7 @@ svg {
   inset: 0;
   width: 100%;
   height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   border: 0;
   border-radius: 0;
   background: #000;
@@ -1383,8 +1390,8 @@ svg {
 .lp-fullscreen-exit {
   position: absolute;
   z-index: 5;
-  top: 14px;
-  right: 14px;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: calc(14px + env(safe-area-inset-right, 0px));
   display: none;
   width: 40px;
   height: 40px;
@@ -1407,9 +1414,10 @@ svg {
 .lp-perf-hud {
   position: absolute;
   z-index: 4;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 16px);
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1417,13 +1425,16 @@ svg {
 }
 
 .lp-player.has-top-touch-hud .lp-perf-hud {
-  top: 46px;
+  top: calc(46px + env(safe-area-inset-top, 0px));
 }
 
 .lp-perf-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -2607,6 +2618,7 @@ svg {
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
     background: rgba(14, 16, 21, 0.94);
     backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     border-top: 1px solid var(--border-strong);
   }
 

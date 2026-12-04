@@ -81,8 +81,9 @@
     if(metadata.percent<100)status('Building backup… '+Math.round(metadata.percent)+'%');
    });
    if(blob.size>MAX_ARCHIVE_BYTES)throw new Error('This backup is larger than 512 MB. Turn off library files or split the backup into smaller files.');
-   const url=URL.createObjectURL(blob),link=document.createElement('a'),date=new Date().toISOString().slice(0,10);
-   link.href=url;link.download='retrotitles-backup-'+date+'.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+   const date=new Date().toISOString().slice(0,10),filename='retrotitles-backup-'+date+'.zip';
+   if(window.__retrotitlesDownloadBlob){await window.__retrotitlesDownloadBlob(blob,filename);}
+   else{const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();setTimeout(()=>{link.remove();URL.revokeObjectURL(url)},15000);}
    const skippedFiles=library.skippedLinkedFiles||0;
    status('Backup downloaded: '+manifest.files.length+' library file'+(manifest.files.length===1?'':'s')+', '+manifest.saves.length+' save state'+(manifest.saves.length===1?'':'s')+'.');
    if(skippedFiles)status('Backup downloaded. '+skippedFiles+' disk-linked file'+(skippedFiles===1?' was':'s were')+' skipped; only locally copied files can be bundled.');

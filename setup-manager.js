@@ -16,6 +16,7 @@
     'runtime/live2d/live2dcubismcore.min.js',
     'runtime/live2d/live2d.min.js',
     'runtime/live2d/pixi-live2d-display.min.js',
+    'runtime/audio/ogg-vorbis-decoder.min.js',
     'runtime/emulatorjs/data/loader.js',
     'runtime/emulatorjs/data/emulator.min.js',
     'runtime/emulatorjs/data/emulator.min.css',

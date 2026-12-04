@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v13';
+const SHELL_CACHE = 'retrotitles-shell-v14';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -19,6 +19,8 @@ const SHELL_FILES = [
   './favicon.svg',
   './manifest.webmanifest'
 ];
+
+let lastActiveStreamId = '';
 
 const streamHeaders = contentType => new Headers({
   'Content-Type': contentType,
@@ -45,6 +47,16 @@ self.addEventListener('activate', event => {
     await Promise.all(oldCaches.map(name => caches.delete(name)));
     await self.clients.claim();
   })());
+});
+
+self.addEventListener('message', event => {
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'rt-set-active-stream') {
+    lastActiveStreamId = typeof data.streamId === 'string' ? data.streamId : '';
+  } else if (data.type === 'rt-clear-active-stream') {
+    if (!data.streamId || data.streamId === lastActiveStreamId) lastActiveStreamId = '';
+  }
 });
 
 async function ask(streamId, path, isNavigate = false) {
@@ -78,17 +90,50 @@ async function ask(streamId, path, isNavigate = false) {
   });
 }
 
+function normalizeFilePayload(file) {
+  if (!file) return null;
+  if (file.buffer instanceof ArrayBuffer) {
+    const view = new Uint8Array(file.buffer);
+    return {
+      size: view.byteLength,
+      body: view,
+      slice: (start, end) => view.subarray(start, end)
+    };
+  }
+  if (ArrayBuffer.isView(file.buffer)) {
+    const view = new Uint8Array(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength);
+    return {
+      size: view.byteLength,
+      body: view,
+      slice: (start, end) => view.subarray(start, end)
+    };
+  }
+  if (file.blob && typeof file.blob.slice === 'function') {
+    const blob = file.blob;
+    return {
+      size: Number(blob.size) || 0,
+      body: blob,
+      slice: (start, end) => blob.slice(start, end)
+    };
+  }
+  return null;
+}
+
 async function handleGameFile(request, streamId, path) {
   try {
     const isNavigate = request.mode === 'navigate' || request.destination === 'document' || request.destination === 'iframe';
     const file = await ask(streamId, path, isNavigate);
-    if (!file || !file.blob) return new Response('Not found: ' + path, { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
+    const payload = normalizeFilePayload(file);
+    if (!file || !payload) {
+      return new Response('Not found: ' + path, { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
+    }
     const headers = streamHeaders(file.type || 'application/octet-stream');
     if (file.encoding) {
       headers.set('Content-Encoding', file.encoding);
-      return new Response(file.blob, { status: 200, headers });
+      return new Response(payload.body, { status: 200, headers });
     }
-    const size = file.blob.size, range = request.headers.get('range');
+    const size = payload.size;
+    const range = request.headers.get('range');
     headers.set('Content-Length', String(size));
     if (request.method === 'HEAD') return new Response(null, { status: 200, headers });
     const match = range && /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
@@ -112,19 +157,20 @@ async function handleGameFile(request, streamId, path) {
       end = Math.min(end, size - 1);
       headers.set('Content-Range', 'bytes ' + start + '-' + end + '/' + size);
       headers.set('Content-Length', String(end - start + 1));
-      return new Response(file.blob.slice(start, end + 1), { status: 206, headers });
+      return new Response(payload.slice(start, end + 1), { status: 206, headers });
     }
-    return new Response(file.blob, { status: 200, headers });
+    return new Response(payload.body, { status: 200, headers });
   } catch (error) {
     return new Response(String(error), { status: 500, headers: streamHeaders('text/plain; charset=utf-8') });
   }
 }
 
-async function handleAppAsset(request, cache) {
+async function handleAppAsset(request, cache, cacheFirst = false) {
   const cached = await cache.match(request);
+  if (cacheFirst && cached) return cached;
   try {
     const response = await fetch(request);
-    if (response.ok && response.status !== 206 && response.type === 'basic') {
+    if (response.ok && response.status !== 206 && (response.type === 'basic' || response.type === 'cors')) {
       await cache.put(request, response.clone());
     }
     return response;
@@ -159,6 +205,8 @@ function extractStreamIdFromUrl(urlStr) {
     return '';
   }
 }
+
+const SHELL_PATH_SET = new Set(SHELL_FILES.map(item => item.replace(/^\.\//, '')));
 
 self.addEventListener('fetch', event => {
   const request = event.request;
@@ -201,16 +249,16 @@ self.addEventListener('fetch', event => {
       } catch (error) {
         return new Response('Invalid game file path.', { status: 400 });
       }
-      if (!streamId && relPath && !relPath.startsWith('runtime/') && !relPath.startsWith('src/') && relPath !== 'sw.js') {
-        const shellSet = new Set(SHELL_FILES.map(item => item.replace(/^\.\//, '')));
-        if (!shellSet.has(relPath)) {
-          try {
-            const winClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-            for (const winClient of winClients) {
-              const candidate = extractStreamIdFromUrl(winClient.url);
-              if (candidate) { streamId = candidate; break; }
-            }
-          } catch (error) {}
+      if (!streamId && relPath && !relPath.startsWith('runtime/') && !relPath.startsWith('src/') && relPath !== 'sw.js' && !SHELL_PATH_SET.has(relPath)) {
+        try {
+          const winClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+          for (const winClient of winClients) {
+            const candidate = extractStreamIdFromUrl(winClient.url);
+            if (candidate) { streamId = candidate; break; }
+          }
+        } catch (error) {}
+        if (!streamId && lastActiveStreamId) {
+          streamId = lastActiveStreamId;
         }
       }
       if (streamId) {
@@ -224,23 +272,12 @@ self.addEventListener('fetch', event => {
       if (request.method !== 'GET' || request.headers.has('range')) return fetch(request);
       const shellCache = await caches.open(SHELL_CACHE);
       const shellMatch = await shellCache.match(request);
-      if (shellMatch) return handleAppAsset(request, shellCache);
+      if (shellMatch) return handleAppAsset(request, shellCache, false);
       const runtimeCache = await caches.open(RUNTIME_CACHE);
-      return handleAppAsset(request, runtimeCache);
+      return handleAppAsset(request, runtimeCache, relPath.startsWith('runtime/'));
     })());
     return;
   }
   if (request.method !== 'GET') return;
-  if (request.mode === 'navigate') {
-    event.respondWith(handleNavigation(request));
-    return;
-  }
-  if (request.headers.has('range')) return;
-  event.respondWith((async () => {
-    const shellCache = await caches.open(SHELL_CACHE);
-    const shellMatch = await shellCache.match(request);
-    if (shellMatch) return handleAppAsset(request, shellCache);
-    const runtimeCache = await caches.open(RUNTIME_CACHE);
-    return handleAppAsset(request, runtimeCache);
-  })());
+  event.respondWith(handleNavigation(request));
 });

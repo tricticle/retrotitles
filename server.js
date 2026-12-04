@@ -30,7 +30,12 @@ app.use((req, res, next) => {
 
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (reqPath.startsWith('/runtime/') || reqPath === '/jszip.min.js') {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else {
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  }
   next();
 });
 
@@ -41,6 +46,8 @@ app.use(express.static(ROOT, {
     const ext = path.extname(filePath).toLowerCase();
     if (ext === '.wasm') {
       res.setHeader('Content-Type', 'application/wasm');
+    } else if (ext === '.js' || ext === '.mjs') {
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
     } else if (ext === '.webmanifest') {
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     } else if (ext === '.data') {

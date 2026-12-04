@@ -14,6 +14,40 @@ const {
   filesFromDirectoryHandle
 } = window.__retrotitlesCompatibility;
 
+const isIOSWebKit = () => Boolean((navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /iPad|iPhone|iPod/i.test(navigator.userAgent || ''));
+const isSafariWebKit = () => {
+  const ua = navigator.userAgent || '';
+  return isIOSWebKit() || (/Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox|FxiOS|CriOS|Android/i.test(ua));
+};
+window.__retrotitlesDownloadBlob = async function (blob, filename) {
+  if (!blob) return;
+  const safeName = String(filename || 'download.bin');
+  const isStandalone = Boolean(window.navigator?.standalone || window.matchMedia?.('(display-mode: standalone)')?.matches);
+  if (isIOSWebKit() && isStandalone && typeof navigator.share === 'function' && typeof File === 'function') {
+    try {
+      const shareFile = new File([blob], safeName, { type: blob.type || 'application/octet-stream' });
+      if (!navigator.canShare || navigator.canShare({ files: [shareFile] })) {
+        await navigator.share({ files: [shareFile], title: safeName });
+        return;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = safeName;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  (document.body || document.documentElement).appendChild(link);
+  link.click();
+  setTimeout(() => {
+    try { link.remove(); } catch (e) {}
+    URL.revokeObjectURL(url);
+  }, 15000);
+};
+
 const EMULATORJS_VERSION = '4.2.3';
 const desktopRpgMakerMessage = 'Native desktop RPG Maker/Steam builds cannot run in this browser. If the install includes a compatible MV/MZ browser export under www/ (index.html, data/System.json, and js/rpg_core.js or js/rmmz_core.js), choose the game folder or ZIP; otherwise run it through Steam.';
 
@@ -214,7 +248,10 @@ const BIOS_REQUIREMENTS = {
 };
 
 const requiresSharedArrayBuffer = system => ['psp', 'dos'].includes(String(system).toLowerCase());
-const systemCores = system => SYSTEM_CORES[system] || [system];
+const systemCores = system => {
+  if (system === 'n64' && isIOSWebKit()) return ['parallel_n64', 'mupen64plus_next'];
+  return SYSTEM_CORES[system] || [system];
+};
 const runtimeIsLocal = () => Boolean($('local-runtime')?.checked);
 
 const LOCAL_RUNTIME_FILES = [
@@ -283,9 +320,13 @@ async function resolvePyodideUrl() {
 
 const wrapJS = js => HEAD + '<style>html,body{margin:0;height:100%;background:#080a0e;overflow:hidden}canvas{display:block;margin:0 auto;max-width:100%}</style></head><body><canvas id="canvas" width="800" height="600"></canvas><script>\n' + esc(js) + '\n<\/script></body></html>';
 
-const swfPage = (source, streamed = false, runtimeUrl = 'runtime/ruffle/ruffle.js') => {
-  const failure = 'Could not load Ruffle runtime from ' + runtimeUrl;
-  return HEAD + '<style>html,body{margin:0;height:100%;background:#080a0e}#c{width:100%;height:100%}</style><script src="' + runtimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.body.textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><div id="c"></div><script>\naddEventListener("load",()=>{const p=RufflePlayer.newest().createPlayer();p.style.cssText="width:100%;height:100%";document.getElementById("c").appendChild(p);p.ruffle().load(' + (streamed ? '{url:' + JSON.stringify(source) + '}' : '{data:Uint8Array.from(atob(' + JSON.stringify(source) + '),c=>c.charCodeAt(0))}') + ')});\n<\/script></body></html>';
+const swfPage = (source, streamed = false, runtimeUrl = 'runtime/ruffle/ruffle.js', objectUrl = false) => {
+  const absRuntimeUrl = new URL(runtimeUrl, location.href).href;
+  const failure = 'Could not load Ruffle runtime from ' + absRuntimeUrl;
+  const loadArg = (streamed || objectUrl)
+    ? '{url:' + JSON.stringify(source) + '}'
+    : '{data:Uint8Array.from(atob(' + JSON.stringify(source) + '),c=>c.charCodeAt(0))}';
+  return HEAD + '<style>html,body{margin:0;height:100%;background:#080a0e}#c{width:100%;height:100%}</style><script src="' + absRuntimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.body.textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><div id="c"></div><script>\naddEventListener("load",()=>{const p=RufflePlayer.newest().createPlayer();p.style.cssText="width:100%;height:100%";document.getElementById("c").appendChild(p);p.ruffle().load(' + loadArg + ')});\n<\/script></body></html>';
 };
 
 const fallbackShaders = ['2xScaleHQ.glslp', '4xScaleHQ.glslp', 'sabr', 'crt-aperture.glslp', 'crt-easymode.glslp', 'crt-geom.glslp', 'crt-mattias.glslp', 'crt-beam', 'crt-caligari', 'crt-lottes', 'crt-zfast', 'crt-yeetron', 'bicubic', 'mix-frames'];
@@ -492,8 +533,9 @@ function emulatorOptions(system) {
 
 async function checkRuntimeAssets(system, cores) {
   let root = await resolveRuntimeRoot();
+  const useThreadedCores = requiresSharedArrayBuffer(system) && Boolean(window.crossOriginIsolated);
   const tryProbeCores = async baseRoot => {
-    const corePaths = cores.map(core => baseRoot + 'cores/' + core + (requiresSharedArrayBuffer(system) ? '-thread' : '') + '-wasm.data');
+    const corePaths = cores.map(core => baseRoot + 'cores/' + core + (useThreadedCores ? '-thread' : '') + '-wasm.data');
     const found = [];
     for (const path of corePaths) {
       const url = runtimeAssetUrl(path);
@@ -718,10 +760,11 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     window.addEventListener('error', event => report(event.message || 'The emulator reported a loading error.'));
     window.addEventListener('unhandledrejection', event => report(event.reason?.message || event.reason || 'The emulator failed while loading.'));
     const started = Date.now();
+    const frameTimeoutMs = (navigator.maxTouchPoints > 0 || /iPad|iPhone|iPod/i.test(navigator.userAgent || '')) ? 35000 : 25000;
     const timer = setInterval(() => {
       const error = document.querySelector('.ejs_error_text');
       if (error) { clearInterval(timer); report(error.textContent || 'The emulator reported a loading error.'); return; }
-      if (Date.now() - started > 10000 && frames === 0) { clearInterval(timer); report('No emulator frame was rendered within 10 seconds.'); }
+      if (Date.now() - started > frameTimeoutMs && frames === 0) { clearInterval(timer); report('No emulator frame was rendered within ' + Math.round(frameTimeoutMs / 1000) + ' seconds.'); }
     }, 500);
     addEventListener('pagehide', () => { clearInterval(timer); window.__rtCleanup(); });
   };
@@ -789,7 +832,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     };
     const isAllowedEjsTouchTarget = target => {
       if (!target || typeof target.closest !== 'function') return false;
-      return Boolean(target.closest('.ejs_virtualGamepad_button, .b_dpad, .ejs_dpad_main, .b_stick, .nipple, .ejs_virtualGamepad_open, .ejs_settings_parent, .ejs_popup_container, .ejs_menu_bar, .ejs_context_menu'));
+      return Boolean(target.closest('.ejs_virtualGamepad_button, .b_dpad, .ejs_dpad_main, .b_stick, .nipple, .ejs_virtualGamepad_open, .ejs_settings_parent, .ejs_popup_container, .ejs_popup_container *, .ejs_menu_bar, .ejs_menu_bar *, .ejs_context_menu, .ejs_context_menu *, .rt-audio-unlock'));
     };
     const activeControlTouchIds = new Set();
     const activeControlPointerIds = new Set();
@@ -1083,7 +1126,8 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     '.ejs_virtualGamepad_right .b_r,.ejs_virtualGamepad_top .b_r{top:-140px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
     '}';
 
-  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
+  const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
+  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(root) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
 }
 
 async function prepareRom(source, system, title, streamed, loadId) {
@@ -1099,8 +1143,9 @@ async function prepareRom(source, system, title, streamed, loadId) {
 }
 
 const pyPage = (code, runtimeUrl = 'runtime/pyodide/pyodide.js') => {
-  const failure = 'Could not load Pyodide runtime from ' + runtimeUrl;
-  return HEAD + '<style>html,body{margin:0;background:#0e1015;color:#e8ecf2;font:13px ui-monospace,monospace}canvas{display:block;margin:0 auto;max-width:100%;background:#000}pre{margin:8px;white-space:pre-wrap}</style><script src="' + runtimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.getElementById("o").textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><canvas id="cv" width="800" height="600"></canvas><pre id="o">Loading Python…\n</pre><script>\nconst CODE=' + JSON.stringify(code).replace(/</g, '\\u003c') + ';\n(async()=>{const o=document.getElementById("o");const w=t=>o.textContent+=t+"\\n";try{const py=await loadPyodide({stdout:w,stderr:w});py.canvas.setCanvas2D(document.getElementById("cv"));await py.loadPackagesFromImports(CODE);o.textContent="";await py.runPythonAsync(CODE)}catch(e){w(String(e))}})();\n<\/script></body></html>';
+  const absRuntimeUrl = new URL(runtimeUrl, location.href).href;
+  const failure = 'Could not load Pyodide runtime from ' + absRuntimeUrl;
+  return HEAD + '<style>html,body{margin:0;background:#0e1015;color:#e8ecf2;font:13px ui-monospace,monospace}canvas{display:block;margin:0 auto;max-width:100%;background:#000}pre{margin:8px;white-space:pre-wrap}</style><script src="' + absRuntimeUrl + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{document.getElementById("o").textContent=' + JSON.stringify(failure) + '})\'><\/script></head><body><canvas id="cv" width="800" height="600"></canvas><pre id="o">Loading Python…\n</pre><script>\nconst CODE=' + JSON.stringify(code).replace(/</g, '\\u003c') + ';\n(async()=>{const o=document.getElementById("o");const w=t=>o.textContent+=t+"\\n";try{const py=await loadPyodide({stdout:w,stderr:w});py.canvas.setCanvas2D(document.getElementById("cv"));await py.loadPackagesFromImports(CODE);o.textContent="";await py.runPythonAsync(CODE)}catch(e){w(String(e))}})();\n<\/script></body></html>';
 };
 
 const norm = p => { const o = []; p.replace(/\\/g, '/').split('/').forEach(s => { if (s === '..') o.pop(); else if (s && s !== '.') o.push(s); }); return o.join('/'); };
@@ -1361,7 +1406,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   }
   function isAllowedTouchTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(target.closest('#grc .grb, #grc #grp, #grc .gr-edit-done'));
+    return Boolean(target.closest('#grc .grb, #grc #grp, #grc .gr-edit-done, .rt-audio-unlock'));
   }
   var activeControlTouchIds = new Set();
   var activeControlPointerIds = new Set();
@@ -1425,7 +1470,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   function guardTouchCompatMouse(e) {
     if (!touchOverlayEnabled) return;
     if (isAllowedTouchTarget(e.target)) return;
-    if ((e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) || (Date.now() - lastBlockedTouchAt < 500)) {
+    if ((e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) || (Date.now() - lastBlockedTouchAt < 650)) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -1862,7 +1907,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       '.grbutton[data-action="a"]{right:max(10px,env(safe-area-inset-right,0px));bottom:calc(14px + var(--grc-size) * .72 + env(safe-area-inset-bottom,0px))}' +
       '.grbutton[data-action="y"]{right:calc(max(10px,env(safe-area-inset-right,0px)) + var(--grc-size) * 1.7);bottom:calc(14px + var(--grc-size) * .72 + env(safe-area-inset-bottom,0px))}' +
       '.grbutton[data-action="x"]{right:calc(max(10px,env(safe-area-inset-right,0px)) + var(--grc-size) * .85);bottom:calc(14px + var(--grc-size) * 1.44 + env(safe-area-inset-bottom,0px))}' +
-      '#grp{position:fixed;left:8px;right:8px;top:calc(46px + env(safe-area-inset-top,0px));width:auto;max-width:360px;margin:0 auto;max-height:calc(100vh - 58px);overflow:auto;padding:14px;border:1px solid rgba(232,236,242,.22);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.72);pointer-events:auto;display:none}' +
+      '#grp{position:fixed;left:8px;right:8px;top:calc(46px + env(safe-area-inset-top,0px));width:auto;max-width:360px;margin:0 auto;max-height:calc(100dvh - 58px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:auto;padding:14px;border:1px solid rgba(232,236,242,.22);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.72);pointer-events:auto;display:none}' +
       '#grp,#grp *{touch-action:auto}#grp [data-title]{margin:0 0 10px;font-size:14px}#grp label{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:42px;margin:0;border-top:1px solid rgba(232,236,242,.08);font-size:12.5px}' +
       '#grp select,#grp button{min-height:36px;padding:0 10px;border:1px solid rgba(232,236,242,.18);border-radius:6px;background:#0e1015;color:#e8ecf2;font:inherit}#grp .gr-actions{display:flex;gap:8px;margin-top:12px}#grp .gr-actions button{flex:1;min-height:40px}';
     (document.head || document.documentElement).appendChild(st);
@@ -2593,9 +2638,338 @@ const prepareLive2dHtml = (page, live2dInfo = null) => {
   return out;
 };
 
+const AUDIO_PATCH_FN = function (oggDecoderUrl) {
+  if (window.__rtAudioPatchApplied) return;
+  window.__rtAudioPatchApplied = true;
+  const trackedCtxs = new Set();
+  const blockedMedia = new Set();
+  let oggDecoderPromise = null;
+  let oggQueue = Promise.resolve();
+  let audioPill = null;
+
+  const isOggMagic = buf => {
+    if (!buf || buf.byteLength < 4) return false;
+    const view = new Uint8Array(buf, 0, 4);
+    return view[0] === 0x4f && view[1] === 0x67 && view[2] === 0x67 && view[3] === 0x53;
+  };
+  let nativeOggSupported = false;
+  try {
+    const a = document.createElement('audio');
+    nativeOggSupported = Boolean(a && (a.canPlayType('audio/ogg; codecs="vorbis"') || a.canPlayType('audio/ogg')));
+  } catch (e) {}
+
+  const ensureOggDecoder = () => {
+    if (!oggDecoderPromise) {
+      oggDecoderPromise = (async () => {
+        if (!window['ogg-vorbis-decoder']?.OggVorbisDecoder) {
+          await new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.charset = 'UTF-8';
+            s.crossOrigin = 'anonymous';
+            s.src = oggDecoderUrl;
+            s.onload = () => resolve();
+            s.onerror = () => reject(new Error('Failed to load Ogg Vorbis decoder'));
+            (document.head || document.documentElement).appendChild(s);
+          });
+        }
+        const Ctor = window['ogg-vorbis-decoder']?.OggVorbisDecoder;
+        if (!Ctor) throw new Error('OggVorbisDecoder unavailable');
+        const dec = new Ctor();
+        if (dec.ready) await dec.ready;
+        return dec;
+      })().catch(err => { oggDecoderPromise = null; throw err; });
+    }
+    return oggDecoderPromise;
+  };
+
+  const decodeOggPcm = bytes => {
+    const job = oggQueue.then(async () => {
+      const dec = await ensureOggDecoder();
+      try {
+        const res = await dec.decodeFile(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        await dec.reset?.();
+        return res;
+      } catch (err) {
+        try { await dec.reset?.(); } catch (e) {}
+        throw err;
+      }
+    });
+    oggQueue = job.catch(() => {});
+    return job;
+  };
+
+  const encodeWav = (channels, sampleRate) => {
+    const numChannels = Math.max(1, channels.length);
+    const numSamples = channels[0]?.length || 0;
+    const blockAlign = numChannels * 2;
+    const dataSize = numSamples * blockAlign;
+    const buf = new ArrayBuffer(44 + dataSize);
+    const dv = new DataView(buf);
+    const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(off + i, str.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    dv.setUint32(4, 36 + dataSize, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true);
+    dv.setUint16(22, numChannels, true);
+    dv.setUint32(24, sampleRate, true);
+    dv.setUint32(28, sampleRate * blockAlign, true);
+    dv.setUint16(32, blockAlign, true);
+    dv.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    dv.setUint32(40, dataSize, true);
+    let offset = 44;
+    for (let i = 0; i < numSamples; i++) {
+      for (let ch = 0; ch < numChannels; ch++) {
+        const sample = Math.max(-1, Math.min(1, channels[ch][i] || 0));
+        dv.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return buf;
+  };
+
+  const getAllContexts = () => {
+    const out = new Set(trackedCtxs);
+    try {
+      const al = window.EJS_emulator?.Module?.AL?.currentCtx;
+      if (al?.audioCtx) out.add(al.audioCtx);
+      al?.sources?.forEach?.(s => { if (s?.gain?.context) out.add(s.gain.context); });
+    } catch (e) {}
+    try { if (window.WebAudio?._context) out.add(window.WebAudio._context); } catch (e) {}
+    try { if (window.PIXI?.sound?.context?.audioContext) out.add(window.PIXI.sound.context.audioContext); } catch (e) {}
+    return out;
+  };
+
+  const removePill = () => {
+    if (audioPill) { try { audioPill.remove(); } catch (e) {} audioPill = null; }
+  };
+
+  const unlockAllAudio = () => {
+    getAllContexts().forEach(ctx => {
+      if (!ctx || ctx.state === 'closed') return;
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        try {
+          const p = ctx.resume();
+          if (p && typeof p.then === 'function') p.then(() => { if (ctx.state === 'running') removePill(); }).catch(() => {});
+        } catch (e) {}
+        try {
+          const buf = ctx.createBuffer(1, 1, 22050);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(ctx.destination);
+          src.start(0);
+        } catch (e) {}
+      }
+    });
+    if (blockedMedia.size) {
+      Array.from(blockedMedia).forEach(el => {
+        try {
+          const p = el.play();
+          if (p && typeof p.then === 'function') p.then(() => blockedMedia.delete(el)).catch(() => {});
+        } catch (e) {}
+      });
+    }
+  };
+
+  const maybeShowAudioPill = () => {
+    if (audioPill || (!navigator.maxTouchPoints && !/Safari/i.test(navigator.userAgent || ''))) return;
+    let hasSuspended = false;
+    getAllContexts().forEach(ctx => {
+      if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) hasSuspended = true;
+    });
+    if (!hasSuspended && !blockedMedia.size) return;
+    const host = document.body || document.documentElement;
+    if (!host) return;
+    audioPill = document.createElement('button');
+    audioPill.type = 'button';
+    audioPill.className = 'rt-audio-unlock';
+    audioPill.textContent = 'Tap to enable sound';
+    audioPill.style.cssText = 'position:fixed;z-index:2147483647;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);padding:8px 14px;border:1px solid rgba(240,180,76,.65);border-radius:999px;background:rgba(14,16,21,.92);color:#f0b44c;font:600 12px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.55);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation';
+    audioPill.addEventListener('click', ev => {
+      ev.stopPropagation();
+      unlockAllAudio();
+      removePill();
+    });
+    host.appendChild(audioPill);
+  };
+
+  ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'click', 'keydown'].forEach(evt => {
+    window.addEventListener(evt, unlockAllAudio, { capture: true, passive: true });
+  });
+
+  ['AudioContext', 'webkitAudioContext'].forEach(name => {
+    const Orig = window[name];
+    if (typeof Orig !== 'function' || Orig.__rtWrapped) return;
+    const Wrapped = function () {
+      const ctx = new Orig(...arguments);
+      trackedCtxs.add(ctx);
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        setTimeout(maybeShowAudioPill, 750);
+      }
+      if (typeof ctx.addEventListener === 'function') {
+        ctx.addEventListener('statechange', () => {
+          if (ctx.state === 'running') removePill();
+        });
+      }
+      return ctx;
+    };
+    Wrapped.prototype = Orig.prototype;
+    Object.setPrototypeOf(Wrapped, Orig);
+    Wrapped.__rtWrapped = true;
+    window[name] = Wrapped;
+    const origDecode = Orig.prototype.decodeAudioData;
+    if (typeof origDecode === 'function' && !origDecode.__rtOggWrapped) {
+      const wrappedDecode = function (audioData, successCb, errorCb) {
+        const ctx = this;
+        const isOgg = audioData instanceof ArrayBuffer && isOggMagic(audioData);
+        if (isOgg) {
+          const copy = new Uint8Array(audioData.slice(0));
+          const promise = decodeOggPcm(copy).then(res => {
+            if (!res || !res.samplesDecoded || !res.channelData?.length) {
+              throw new Error('Empty Ogg Vorbis decode result');
+            }
+            const audioBuf = ctx.createBuffer(res.channelData.length, res.samplesDecoded, res.sampleRate || 44100);
+            for (let ch = 0; ch < res.channelData.length; ch++) {
+              if (typeof audioBuf.copyToChannel === 'function') audioBuf.copyToChannel(res.channelData[ch], ch);
+              else audioBuf.getChannelData(ch).set(res.channelData[ch]);
+            }
+            if (typeof successCb === 'function') successCb(audioBuf);
+            return audioBuf;
+          }).catch(err => {
+            if (typeof errorCb === 'function') { errorCb(err); return undefined; }
+            throw err;
+          });
+          return promise;
+        }
+        if (successCb || errorCb) {
+          return origDecode.call(ctx, audioData, successCb, errorCb);
+        }
+        return origDecode.call(ctx, audioData);
+      };
+      wrappedDecode.__rtOggWrapped = true;
+      Orig.prototype.decodeAudioData = wrappedDecode;
+    }
+  });
+
+  if (typeof HTMLMediaElement === 'function' && HTMLMediaElement.prototype) {
+    const mediaSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+    const origMediaPlay = HTMLMediaElement.prototype.play;
+    const origSetAttr = Element.prototype.setAttribute;
+    const transcodeOggMedia = (el, rawUrl) => {
+      if (!rawUrl || /^(?:blob:|data:)/i.test(rawUrl) || !mediaSrcDesc?.set) return false;
+      if (el.__rtOggLoading === rawUrl) return true;
+      el.__rtOggLoading = rawUrl;
+      el.__rtOriginalSrc = rawUrl;
+      const token = (el.__rtOggToken = (el.__rtOggToken || 0) + 1);
+      el.__rtOggPromise = (async () => {
+        const res = await fetch(rawUrl);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buf = await res.arrayBuffer();
+        if (el.__rtOggToken !== token) return;
+        let finalUrl;
+        if (isOggMagic(buf)) {
+          const decoded = await decodeOggPcm(new Uint8Array(buf));
+          if (el.__rtOggToken !== token) return;
+          const wavBuf = encodeWav(decoded.channelData, decoded.sampleRate || 44100);
+          finalUrl = URL.createObjectURL(new Blob([wavBuf], { type: 'audio/wav' }));
+        } else {
+          finalUrl = URL.createObjectURL(new Blob([buf], { type: res.headers.get('content-type') || 'audio/mp4' }));
+        }
+        if (el.__rtPrevBlobUrl) { try { URL.revokeObjectURL(el.__rtPrevBlobUrl); } catch (e) {} }
+        el.__rtPrevBlobUrl = finalUrl;
+        mediaSrcDesc.set.call(el, finalUrl);
+        try { if (typeof el.load === 'function') el.load(); } catch (e) {}
+      })().catch(() => {
+        if (el.__rtOggToken === token) mediaSrcDesc.set.call(el, rawUrl);
+      }).finally(() => {
+        if (el.__rtOggToken === token) el.__rtOggPromise = null;
+      });
+      return true;
+    };
+
+    if (!nativeOggSupported && mediaSrcDesc && typeof mediaSrcDesc.set === 'function' && !mediaSrcDesc.set.__rtOggWrapped) {
+      const origSet = mediaSrcDesc.set;
+      const wrappedSet = function (val) {
+        const s = String(val || '');
+        if (/\.ogg(?:[?#].*)?$/i.test(s) && !/^(?:blob:|data:)/i.test(s)) {
+          transcodeOggMedia(this, s);
+          return;
+        }
+        this.__rtOriginalSrc = '';
+        this.__rtOggLoading = '';
+        return origSet.call(this, val);
+      };
+      wrappedSet.__rtOggWrapped = true;
+      try {
+        Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+          configurable: mediaSrcDesc.configurable !== false,
+          enumerable: mediaSrcDesc.enumerable !== false,
+          get: function () { return this.__rtOriginalSrc || mediaSrcDesc.get.call(this); },
+          set: wrappedSet
+        });
+      } catch (e) {}
+      if (typeof origSetAttr === 'function' && !origSetAttr.__rtOggWrapped) {
+        const wrappedSetAttr = function (name, value) {
+          if (this instanceof HTMLMediaElement && String(name).toLowerCase() === 'src') {
+            const s = String(value || '');
+            if (/\.ogg(?:[?#].*)?$/i.test(s) && !/^(?:blob:|data:)/i.test(s)) {
+              transcodeOggMedia(this, s);
+              return;
+            }
+            this.__rtOriginalSrc = '';
+            this.__rtOggLoading = '';
+          }
+          return origSetAttr.call(this, name, value);
+        };
+        wrappedSetAttr.__rtOggWrapped = true;
+        Element.prototype.setAttribute = wrappedSetAttr;
+      }
+    }
+
+    if (typeof origMediaPlay === 'function' && !origMediaPlay.__rtWrapped) {
+      const wrappedPlay = function () {
+        const el = this;
+        const playWithFallback = () => {
+          const p = origMediaPlay.call(el);
+          if (p && typeof p.catch === 'function') {
+            return p.catch(err => {
+              if (err?.name === 'NotAllowedError') {
+                blockedMedia.add(el);
+                setTimeout(maybeShowAudioPill, 150);
+              } else if (!nativeOggSupported && err?.name === 'NotSupportedError' && (el.__rtOriginalSrc || el.currentSrc || el.getAttribute?.('src'))) {
+                const candidate = el.__rtOriginalSrc || el.currentSrc || el.getAttribute('src');
+                if (candidate && !/^(?:blob:|data:)/i.test(candidate)) {
+                  transcodeOggMedia(el, candidate);
+                  if (el.__rtOggPromise) {
+                    return el.__rtOggPromise.then(() => origMediaPlay.call(el).catch(e2 => {
+                      if (e2?.name === 'NotAllowedError') { blockedMedia.add(el); setTimeout(maybeShowAudioPill, 150); }
+                      throw e2;
+                    }));
+                  }
+                }
+              }
+              throw err;
+            });
+          }
+          return p;
+        };
+        if (el.__rtOggPromise) {
+          return el.__rtOggPromise.then(() => playWithFallback());
+        }
+        return playWithFallback();
+      };
+      wrappedPlay.__rtWrapped = true;
+      HTMLMediaElement.prototype.play = wrappedPlay;
+    }
+  }
+};
+
 const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default', live2dInfo = null) => {
   const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
-  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ')</script>';
+  const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
+  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');</script>';
   const CM = window.__retrotitlesControls;
   const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
   const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 };
@@ -2668,8 +3042,12 @@ function cleanupGame() {
   clearTitleCanvasObservers();
   gameObjectUrls.forEach(url => URL.revokeObjectURL(url));
   gameObjectUrls.clear();
+  const previousStreamId = providerId;
   activeRom = null; activeGameRecord = null; streamUrl = null; provider = null; providerId = null;
   window.__rtSyncGameLookup = null; window.__rtAsyncGameLookup = null;
+  if (previousStreamId && 'serviceWorker' in navigator) {
+    try { navigator.serviceWorker.controller?.postMessage({ type: 'rt-clear-active-stream', streamId: previousStreamId }); } catch (e) {}
+  }
   $('fr').removeAttribute('srcdoc');
   $('fr').src = 'about:blank';
   $('stage').style.display = 'none';
@@ -3361,9 +3739,7 @@ $('controls-reset').addEventListener('click', () => {
 $('controls-export-json')?.addEventListener('click', () => {
   const payload = { version: 2, prefs: inputPrefs, mappings: controlMappings, touchLayouts: controlLayouts };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = 'retrotitles-keymap.json'; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.__retrotitlesDownloadBlob(blob, 'retrotitles-keymap.json');
   msg('Exported keymap profile JSON.');
 });
 $('controls-import-json-btn')?.addEventListener('click', () => $('controls-import-json')?.click());
@@ -3763,6 +4139,16 @@ async function ensureStreamServiceWorker(timeoutMessage) {
   await withTimeout(navigator.serviceWorker.ready, 20000, timeoutMessage);
 }
 
+function notifySwActiveStream(streamId) {
+  if (!('serviceWorker' in navigator) || !streamId) return;
+  try {
+    navigator.serviceWorker.controller?.postMessage({ type: 'rt-set-active-stream', streamId });
+    navigator.serviceWorker.ready.then(reg => {
+      reg.active?.postMessage({ type: 'rt-set-active-stream', streamId });
+    }).catch(() => {});
+  } catch (e) {}
+}
+
 async function streamLocalFile(file, loadId = loadSequence) {
   if (!canSW()) throw new Error('Streaming large local files needs HTTPS or localhost.');
   msg('Starting local streaming service…', true);
@@ -3772,6 +4158,7 @@ async function streamLocalFile(file, loadId = loadSequence) {
   if (loadId !== loadSequence) return false;
   providerId = newProviderId();
   provider = async path => path === file.name ? { blob: file, type: file.type || mimeOf(file.name) } : {};
+  notifySwActiveStream(providerId);
   streamUrl = new URL('__game/' + providerId + '/' + encodeURIComponent(file.name), location.href).href;
   return true;
 }
@@ -3781,7 +4168,19 @@ if ('serviceWorker' in navigator) {
     if (!e.data || typeof e.data.path !== 'string' || !e.ports[0]) return;
     if (e.data.streamId !== providerId) { e.ports[0].close(); return; }
     let r = {}; try { r = (provider && await provider(e.data.path, Boolean(e.data.isNavigate))) || {}; } catch (x) {}
-    e.ports[0].postMessage(r); e.ports[0].close();
+    const port = e.ports[0];
+    try {
+      if (r.blob && typeof r.blob.arrayBuffer === 'function' && r.blob.size <= 24 * 1024 * 1024) {
+        const buffer = await r.blob.arrayBuffer();
+        port.postMessage({ buffer, type: r.type || r.blob.type || 'application/octet-stream', encoding: r.encoding || '' }, [buffer]);
+      } else {
+        port.postMessage(r);
+      }
+    } catch (err) {
+      try { port.postMessage(r); } catch (e2) {}
+    } finally {
+      port.close();
+    }
   };
 }
 
@@ -3827,6 +4226,23 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
     if (!e && isWwwBase && /^www\//i.test(path)) {
       const trimmed = path.slice(4);
       e = map.get(trimmed) || low.get(trimmed.toLowerCase());
+    }
+    if (!e && !isNavigate) {
+      if (/\.m4a$/i.test(path)) {
+        const altOgg = path.replace(/\.m4a$/i, '.ogg');
+        e = map.get(altOgg) || low.get(altOgg.toLowerCase());
+        if (!e && isWwwBase && /^www\//i.test(altOgg)) {
+          const trimmedOgg = altOgg.slice(4);
+          e = map.get(trimmedOgg) || low.get(trimmedOgg.toLowerCase());
+        }
+      } else if (/\.ogg$/i.test(path)) {
+        const altM4a = path.replace(/\.ogg$/i, '.m4a');
+        e = map.get(altM4a) || low.get(altM4a.toLowerCase());
+        if (!e && isWwwBase && /^www\//i.test(altM4a)) {
+          const trimmedM4a = altM4a.slice(4);
+          e = map.get(trimmedM4a) || low.get(trimmedM4a.toLowerCase());
+        }
+      }
     }
     return e ? { entry: e, path, keyLower: norm(e.name).slice(base.length).toLowerCase() } : null;
   };
@@ -3884,6 +4300,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
   if (loadId !== loadSequence) return false;
   providerId = newProviderId();
+  notifySwActiveStream(providerId);
   const activeStreamId = providerId;
   provider = async (path, isNavigate = false) => {
     const resolved = resolveEntry(path, isNavigate);
@@ -3975,6 +4392,7 @@ async function streamRomArchive(entries, romEntry, loadId) {
   });
   const cache = new Map();
   providerId = newProviderId();
+  notifySwActiveStream(providerId);
   provider = async path => {
     path = norm(path);
     const entry = exact.get(path) || folded.get(path.toLowerCase());
@@ -4346,7 +4764,7 @@ function play() {
     syncEmulatorDisplaySettings();
     syncGameSettings();
   };
-  if (streamUrl && !html) { f.removeAttribute('srcdoc'); f.src = 'about:blank'; setTimeout(() => f.src = streamUrl, 60); }
+  if (streamUrl && !html) { f.removeAttribute('srcdoc'); f.src = streamUrl; }
   else { f.removeAttribute('src'); f.srcdoc = html; }
   window.__retrotitlesUpscaler?.attach($('player'), $('fr'), $('upscaler-canvas'));
 }
@@ -4665,10 +5083,11 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       showStream(false, html);
       return;
     }
-    if (selectedCore && file.size >= STREAM_THRESHOLD) {
+    const effectiveThreshold = isIOSWebKit() ? 8 * 1024 * 1024 : STREAM_THRESHOLD;
+    if (selectedCore && file.size >= effectiveThreshold) {
       throw new Error('Streaming large ROM files needs HTTPS or localhost.');
     }
-    if (ext === 'swf' && file.size >= STREAM_THRESHOLD) {
+    if (ext === 'swf' && canSW() && (file.size >= 4 * 1024 * 1024 || isIOSWebKit())) {
       if (!await streamLocalFile(file, loadId) || loadId !== loadSequence) return;
       const ruffleUrl = await resolveRuffleUrl();
       html = addCtl(swfPage(streamUrl, true, ruffleUrl), true, activeControlScope, record?.system || selectedCore || 'default');
@@ -4677,14 +5096,14 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       showStream(true, html);
       return;
     }
-    if (archiveZip && file.size >= STREAM_THRESHOLD) {
+    if (archiveZip && file.size >= effectiveThreshold) {
       if (!canSW()) throw new Error('Large ZIP files require streaming.');
       const streamed = await tryStream(file, loadId, entries);
       if (loadId !== loadSequence) return;
       if (!streamed) throw new Error('Could not stream ZIP.');
       msg('Streaming ' + file.name + '.'); showStream(); return;
     }
-    if (ext === 'rar' && file.size >= STREAM_THRESHOLD) throw new Error('Large RAR files must be unpacked locally and opened via Folder mode.');
+    if (ext === 'rar' && file.size >= effectiveThreshold) throw new Error('Large RAR files must be unpacked locally and opened via Folder mode.');
     if (archiveZip && !$('sf').checked) {
       const streamed = await tryStream(file, loadId, entries);
       if (loadId !== loadSequence) return;
@@ -4715,7 +5134,13 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       loadedHtml = await inlineLive2dForStandaloneHtml(await readFileText(file, loadId, 'Reading HTML title'));
     } else if (ext === 'swf') {
       const ruffleUrl = await resolveRuffleUrl();
-      loadedHtml = swfPage(b64(await readFileBuffer(file, loadId, 'Reading SWF title')), false, ruffleUrl);
+      if (file.size >= 4 * 1024 * 1024) {
+        loadedHtml = swfPage(createGameObjectURL(file), false, ruffleUrl, true);
+        portable = false;
+        open = true;
+      } else {
+        loadedHtml = swfPage(b64(await readFileBuffer(file, loadId, 'Reading SWF title')), false, ruffleUrl);
+      }
     } else if (ext === 'py') {
       const pyUrl = await resolvePyodideUrl();
       loadedHtml = pyPage(await readFileText(file, loadId, 'Reading Python title'), pyUrl);
@@ -4765,6 +5190,9 @@ $('fb').onclick = async () => {
 $('fd').onchange = e => {
   const files = Array.from(e.target.files), paths = files.map(file => file.webkitRelativePath || file.name); e.target.value = '';
   if (!files.length) return;
+  if (isIOSWebKit() && files.length > 1 && paths.every(p => !p.includes('/')) && files.some(f => /^index\.html?$/i.test(f.name))) {
+    msg('iOS Files flattened subfolder paths. For multi-folder HTML5 or RPG Maker games on iPhone/iPad, select the .zip archive instead.', false, 'warn');
+  }
   const loadId = ++loadSequence;
   window.__retrotitlesIngestFiles(files, { source: 'folder', onProgress: reportIngestProgress })
     .then(() => { if (loadId === loadSequence) loadFolder(files, paths, loadId); })
@@ -4883,12 +5311,7 @@ $('play-touch-toggle').addEventListener('click', () => setTouchControlsPreferenc
 $('fs').onclick = toggleFullscreen;
 $('fs-exit').onclick = exitFullscreen;
 $('dl').onclick = () => {
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name + '-runnable.html';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.__retrotitlesDownloadBlob(new Blob([html], { type: 'text/html' }), name + '-runnable.html');
 };
 $('cp').onclick = async () => {
   try { await navigator.clipboard.writeText(html); msg('Copied standalone HTML to clipboard.'); }

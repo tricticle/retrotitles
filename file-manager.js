@@ -191,8 +191,37 @@
    }
    return{id:record.id,duplicate:false,record:{...record,addedAt:record.addedAt||now}};
   }
+  async function writeBatchRecords(entries){
+   if(!entries.length)return [];
+   const db=await openDb(),chunks=80,saved=[];
+   for(let offset=0;offset<entries.length;offset+=chunks){
+    const slice=entries.slice(offset,offset+chunks);
+    const fullPreviousList=await Promise.all(slice.map(async item=>{
+     if(!item.previous)return null;
+     return getRecordById(item.previous.id);
+    }));
+    const transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
+    for(let i=0;i<slice.length;i++){
+     const {record}=slice[i],prev=fullPreviousList[i];
+     if(prev){
+      prev.superseded=true;
+      store.put(prev);
+     }
+     store.put(record);
+     saved.push(record);
+    }
+    await transactionDone(transaction);
+    if(offset+chunks<entries.length)await new Promise(resolve=>setTimeout(resolve,0));
+   }
+   return saved;
+  }
   function queueRecord(record){
    const pending=writeQueue.then(()=>writeRecord(record));
+   writeQueue=pending.catch(()=>{});
+   return pending;
+  }
+  function queueBatchWrite(entries){
+   const pending=writeQueue.then(()=>writeBatchRecords(entries));
    writeQueue=pending.catch(()=>{});
    return pending;
   }
@@ -200,9 +229,26 @@
    if(!supported){msg('This browser cannot store files locally. The selected title can still be opened, but it will not appear in the persistent file manager.',false,'warn');return[]}
    if(ready)await ready;
    const inputs=Array.from(files||[]).map(asInput).filter(item=>item.file);
+   if(!inputs.length)return [];
    const totalBytes=inputs.reduce((total,input)=>total+(Number(input.file.size)||0),0),progressTotal=totalBytes||inputs.length;
    let completedBytes=0;
    const results=[];
+   const bulkMode=inputs.length>25;
+   const existingMap=new Map();
+   const summaries=await getSummaryRecords();
+   for(const item of summaries){
+    if(item.superseded)continue;
+    const prev=existingMap.get(item.normalizedPath);
+    if(!prev||item.addedAt>prev.addedAt)existingMap.set(item.normalizedPath,item);
+   }
+   let pendingBatch=[];
+   const flushBatch=async()=>{
+    if(!pendingBatch.length)return;
+    const batch=pendingBatch;
+    pendingBatch=[];
+    const savedBatch=await queueBatchWrite(batch);
+    results.push(...savedBatch);
+   };
    for(let index=0;index<inputs.length;index++){
     const input=inputs[index];
     const file=input.file,path=normalizePath(input.path||file.name);
@@ -214,37 +260,73 @@
      source,parentArchiveId,system:systemFor(name),addedAt:Date.now(),normalizedPath:path.toLowerCase(),
      hash:null,blob:input.handleRef?null:blob,handleRef:input.handleRef||null,superseded:false
     };
-    if(blob&&!input.handleRef){
+    const previous=existingMap.get(record.normalizedPath)||null;
+    const skipHashForBulk=bulkMode&&!isArchive(name);
+    if(blob&&!input.handleRef&&!skipHashForBulk){
      onProgress?.({phase:'hash',fileName:path,fileIndex:index+1,fileCount:inputs.length,done:totalBytes?completedBytes:index,total:progressTotal});
      record.hash=await hashBlob(blob,(done,total)=>{
       onProgress?.({phase:'hash',fileName:path,fileIndex:index+1,fileCount:inputs.length,done:totalBytes?completedBytes+done:index+(total?done/total:1),total:progressTotal});
      });
     }
-    const saved=await queueRecord(record);
-    if(saved.replacementDeclined){
+    let isDuplicate=false;
+    if(previous){
+     if(previous.addedAt>record.addedAt)isDuplicate=true;
+     else if(previous.handleRef&&record.handleRef&&previous.size===record.size&&previous.lastModified===record.lastModified&&typeof previous.handleRef.isSameEntry==='function'){
+      try{if(await previous.handleRef.isSameEntry(record.handleRef))isDuplicate=true}
+      catch(error){window.__retrotitlesLog?.('warn','Could not compare a stored file handle: '+error.message,'file-index')}
+     }else if(record.hash&&previous.size===record.size&&previous.hash&&previous.hash===record.hash){
+      isDuplicate=true;
+     }else if(previous.hasBlob&&!record.blob&&!record.hash){
+      isDuplicate=true;
+     }else if(skipHashForBulk&&previous.size===record.size&&previous.lastModified===record.lastModified&&record.lastModified>0){
+      isDuplicate=true;
+     }
+    }
+    if(isDuplicate){
+     results.push(previous);
+     completedBytes+=Number(file.size)||0;
+     onProgress?.({phase:'save',fileName:path,fileIndex:index+1,fileCount:inputs.length,done:totalBytes?completedBytes:index+1,total:progressTotal,direct:Boolean(input.handleRef)});
+     continue;
+    }
+    if(previous&&!window.confirm('Replace "'+previous.path+'" with the dropped or selected file?')){
      if(onReplaceDeclined)onReplaceDeclined(path);
      else msg('Kept the existing file: '+path+'.',false,'info');
      continue;
     }
-    results.push(saved.record);
-    completedBytes+=Number(file.size)||0;
-    onProgress?.({phase:'save',fileName:path,fileIndex:index+1,fileCount:inputs.length,done:totalBytes?completedBytes:index+1,total:progressTotal,direct:Boolean(input.handleRef)});
-    if(saved.duplicate||!isArchive(name)||depth>=5||source==='backup')continue;
-    if(!extractArchive)continue;
-    const extracted=await extractArchive(file);
-    if(!extracted.length)continue;
-    const archiveDirectory=path.includes('/')?path.slice(0,path.lastIndexOf('/')+1):'';
-    for(let entryIndex=0;entryIndex<extracted.length;entryIndex++){
-     const entry=extracted[entryIndex];
-     onProgress?.({phase:'extract',fileName:path,fileIndex:entryIndex+1,fileCount:extracted.length,done:entryIndex,total:extracted.length});
-     const entryPath=normalizePath(entry.name);
-     if(!entryPath||entryPath.startsWith('__MACOSX/')||entryPath==='.DS_Store')continue;
-     const child=await entry.get();
-     const childPath=archiveDirectory+entryPath;
-     results.push(...await ingestFiles([{file:child,path:childPath}],{source:'archive',parentArchiveId:saved.id,depth:depth+1,emit:false,onProgress}));
-     onProgress?.({phase:'extract',fileName:path,fileIndex:entryIndex+1,fileCount:extracted.length,done:entryIndex+1,total:extracted.length});
+    existingMap.set(record.normalizedPath,{...record,hasBlob:Boolean(blob),hasHandle:Boolean(input.handleRef)});
+    if(isArchive(name)){
+     await flushBatch();
+     const saved=await queueRecord(record);
+     results.push(saved.record);
+     completedBytes+=Number(file.size)||0;
+     onProgress?.({phase:'save',fileName:path,fileIndex:index+1,fileCount:inputs.length,done:totalBytes?completedBytes:index+1,total:progressTotal,direct:Boolean(input.handleRef)});
+     if(saved.duplicate||depth>=5||source==='backup'||!extractArchive)continue;
+     const extracted=await extractArchive(file);
+     if(!extracted.length)continue;
+     const archiveDirectory=path.includes('/')?path.slice(0,path.lastIndexOf('/')+1):'';
+     const childInputs=[];
+     for(let entryIndex=0;entryIndex<extracted.length;entryIndex++){
+      const entry=extracted[entryIndex];
+      onProgress?.({phase:'extract',fileName:path,fileIndex:entryIndex+1,fileCount:extracted.length,done:entryIndex,total:extracted.length});
+      const entryPath=normalizePath(entry.name);
+      if(!entryPath||entryPath.startsWith('__MACOSX/')||entryPath==='.DS_Store')continue;
+      const child=await entry.get();
+      childInputs.push({file:child,path:archiveDirectory+entryPath});
+      onProgress?.({phase:'extract',fileName:path,fileIndex:entryIndex+1,fileCount:extracted.length,done:entryIndex+1,total:extracted.length});
+     }
+     if(childInputs.length){
+      results.push(...await ingestFiles(childInputs,{source:'archive',parentArchiveId:saved.id,depth:depth+1,emit:false,onProgress}));
+     }
+     continue;
     }
+    pendingBatch.push({record,previous});
+    completedBytes+=Number(file.size)||0;
+    if(pendingBatch.length>=80||index===inputs.length-1){
+     await flushBatch();
+    }
+    onProgress?.({phase:'save',fileName:path,fileIndex:index+1,fileCount:inputs.length,done:totalBytes?completedBytes:index+1,total:progressTotal,direct:Boolean(input.handleRef)});
    }
+   await flushBatch();
    if(inputs.length&&emit){
     window.dispatchEvent(new CustomEvent('library-updated'));
    }
@@ -607,7 +689,8 @@
     actions.append(makeButton('Download','Download '+record.name,async()=>{
      const full=record.blob?record:await getRecordById(record.id);
      if(!full?.blob){msg('Local blob for '+record.name+' is missing.',false,'error');return}
-     const url=URL.createObjectURL(full.blob),link=document.createElement('a');link.href=url;link.download=record.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+     if(window.__retrotitlesDownloadBlob){await window.__retrotitlesDownloadBlob(full.blob,record.name);return}
+     const url=URL.createObjectURL(full.blob),link=document.createElement('a');link.href=url;link.download=record.name;document.body.appendChild(link);link.click();setTimeout(()=>{link.remove();URL.revokeObjectURL(url)},15000);
     }));
    }
    const replaceInput=document.createElement('input');replaceInput.type='file';replaceInput.className='lp-hidden-input';replaceInput.setAttribute('aria-label','Choose replacement for '+record.name);
