@@ -1113,6 +1113,7 @@
       if (typeof ResizeObserver === 'function' && playerBox) {
         this.resizeObserver = new ResizeObserver(() => this.measurePlayerBox());
         this.resizeObserver.observe(playerBox);
+        if (iframe) this.resizeObserver.observe(iframe);
       }
 
       if (hostCanvas && this.config.pipeline === 'webgl2') this.initWebGL(hostCanvas);
