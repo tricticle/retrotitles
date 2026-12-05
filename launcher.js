@@ -4978,11 +4978,20 @@ $('fr').addEventListener('load', () => {
 let softFullscreen = false, fullscreenScrollY = 0;
 let safeProbeEl = null, fullscreenSyncTimers = [];
 const hasNativeFullscreen = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+const isStandaloneMode = () => Boolean(
+  window.navigator?.standalone
+  || window.matchMedia?.('(display-mode: standalone)')?.matches
+  || window.matchMedia?.('(display-mode: fullscreen)')?.matches
+);
+function syncThemeColorMeta(active) {
+  const meta = document.getElementById('rt-theme-color') || document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', active ? '#000000' : '#f7f9fd');
+}
 function readHostEnvSafeArea() {
   if (!safeProbeEl && document.body) {
     safeProbeEl = document.createElement('div');
     safeProbeEl.setAttribute('aria-hidden', 'true');
-    safeProbeEl.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);width:0;height:0;overflow:hidden';
+    safeProbeEl.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
     document.body.appendChild(safeProbeEl);
   }
   if (!safeProbeEl) return { top: 0, right: 0, bottom: 0, left: 0 };
@@ -4994,13 +5003,32 @@ function readHostEnvSafeArea() {
     left: Math.max(0, Math.round(parseFloat(cs.paddingLeft) || 0))
   };
 }
+function syncIosPwaMode() {
+  const root = document.documentElement;
+  if (!root) return;
+  const iosPwa = isIOSWebKit() && isStandaloneMode();
+  root.classList.toggle('rt-ios-pwa', iosPwa);
+  if (!iosPwa) {
+    root.classList.remove('rt-ios-pwa-translucent');
+    return;
+  }
+  const env = readHostEnvSafeArea();
+  root.classList.toggle('rt-ios-pwa-translucent', env.top > 0);
+}
 function computeFullscreenInsets() {
   const env = readHostEnvSafeArea();
   const vv = window.visualViewport;
-  const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
-  const vh = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
-  const vTop = Math.max(0, Math.round(vv ? vv.offsetTop : 0));
-  const vLeft = Math.max(0, Math.round(vv ? vv.offsetLeft : 0));
+  const standaloneIos = isIOSWebKit() && isStandaloneMode();
+  const rawVw = Math.round(vv ? vv.width : window.innerWidth);
+  const rawVh = Math.round(vv ? vv.height : window.innerHeight);
+  const vw = Math.max(1, standaloneIos ? Math.max(rawVw, window.innerWidth || 0) : rawVw);
+  const vh = Math.max(1, standaloneIos ? Math.max(rawVh, window.innerHeight || 0) : rawVh);
+  const vTop = 0;
+  const vLeft = 0;
+  let top = env.top;
+  if (standaloneIos && document.documentElement.classList.contains('rt-ios-pwa-translucent') && vh > vw) {
+    top = Math.max(top, 54);
+  }
   let bottom = env.bottom;
   if (isIOSWebKit()) {
     const maxDim = Math.max(window.screen?.width || 0, window.screen?.height || 0);
@@ -5009,7 +5037,7 @@ function computeFullscreenInsets() {
       bottom = Math.max(bottom, vw > vh ? 26 : 36);
     }
   }
-  return { top: env.top, right: env.right, bottom, left: env.left, vw, vh, vTop, vLeft };
+  return { top, right: env.right, bottom, left: env.left, vw, vh, vTop, vLeft };
 }
 function sendSafeAreaToFrame() {
   const win = $('fr')?.contentWindow;
@@ -5030,15 +5058,20 @@ function syncFullscreenViewport() {
     window.__retrotitlesUpscaler?.measurePlayerBox?.();
     return;
   }
+  syncIosPwaMode();
   const insets = computeFullscreenInsets();
   player.style.setProperty('--rt-fs-top', insets.vTop + 'px');
   player.style.setProperty('--rt-fs-left', insets.vLeft + 'px');
   player.style.setProperty('--rt-fs-width', insets.vw + 'px');
   player.style.setProperty('--rt-fs-height', insets.vh + 'px');
-  player.style.setProperty('--rt-safe-top', insets.top + 'px');
-  player.style.setProperty('--rt-safe-right', insets.right + 'px');
-  player.style.setProperty('--rt-safe-bottom', insets.bottom + 'px');
-  player.style.setProperty('--rt-safe-left', insets.left + 'px');
+  const setOrClearSafeProp = (prop, value) => {
+    if (value > 0) player.style.setProperty(prop, value + 'px');
+    else player.style.removeProperty(prop);
+  };
+  setOrClearSafeProp('--rt-safe-top', insets.top);
+  setOrClearSafeProp('--rt-safe-right', insets.right);
+  setOrClearSafeProp('--rt-safe-bottom', insets.bottom);
+  setOrClearSafeProp('--rt-safe-left', insets.left);
   sendSafeAreaToFrame();
   window.__retrotitlesUpscaler?.measurePlayerBox?.();
 }
@@ -5053,6 +5086,7 @@ function syncFullscreenControls() {
   const active = softFullscreen || hasNativeFullscreen();
   $('fs').setAttribute('aria-pressed', String(active));
   $('fs-label').textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+  syncThemeColorMeta(active);
   sendSafeAreaToFrame();
   window.__retrotitlesUpscaler?.measurePlayerBox?.();
 }
@@ -5064,6 +5098,7 @@ function setSoftFullscreen(active) {
   document.documentElement.classList.toggle('lp-fullscreen-lock', active);
   document.body.classList.toggle('lp-fullscreen-lock', active);
   if (active) {
+    window.scrollTo(0, 0);
     document.addEventListener('touchmove', lockFullscreenTouchScroll, { passive: false });
     syncFullscreenViewport();
     fullscreenSyncTimers.push(setTimeout(syncFullscreenViewport, 120));
@@ -5096,8 +5131,12 @@ async function enterFullscreen() {
 async function toggleFullscreen() { if (softFullscreen || hasNativeFullscreen()) await exitFullscreen(); else await enterFullscreen(); }
 document.addEventListener('fullscreenchange', syncFullscreenControls);
 document.addEventListener('webkitfullscreenchange', syncFullscreenControls);
-window.addEventListener('resize', () => { if (softFullscreen) syncFullscreenViewport(); });
+window.addEventListener('resize', () => {
+  syncIosPwaMode();
+  if (softFullscreen) syncFullscreenViewport();
+});
 window.addEventListener('orientationchange', () => {
+  syncIosPwaMode();
   if (!softFullscreen) return;
   syncFullscreenViewport();
   setTimeout(syncFullscreenViewport, 180);
@@ -5105,6 +5144,8 @@ window.addEventListener('orientationchange', () => {
 });
 window.visualViewport?.addEventListener('resize', () => { if (softFullscreen) syncFullscreenViewport(); });
 window.visualViewport?.addEventListener('scroll', () => { if (softFullscreen) syncFullscreenViewport(); });
+requestAnimationFrame(syncIosPwaMode);
+window.addEventListener('load', syncIosPwaMode);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && softFullscreen) { e.preventDefault(); exitFullscreen(); }
   else if (e.key === 'Escape' && document.querySelector('.hub-shell')?.classList.contains('is-theater')) {

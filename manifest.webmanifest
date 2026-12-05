@@ -2,11 +2,12 @@
   "name": "RetroTitles GameHub",
   "short_name": "RetroTitles",
   "description": "Local GameHub-style launcher for retro consoles, arcade, DOS, Flash, Python, RPG Maker, Godot, Unity, and browser titles.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f7f9fd",
-  "theme_color": "#215ee8",
+  "background_color": "#151a28",
+  "theme_color": "#151a28",
   "icons": [
     {
       "src": "favicon.svg",
