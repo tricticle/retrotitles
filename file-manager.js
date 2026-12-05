@@ -668,22 +668,34 @@
    const systems=[...new Set(titles.filter(record=>record.system).map(record=>record.system))].sort();
    const sources=[...new Set(titles.map(record=>record.source))].sort();
    const collections=[...new Set(Object.values(state.games||{}).flatMap(game=>Array.isArray(game.collections)?game.collections:[]))].sort((a,b)=>a.localeCompare(b));
-   if(!systems.includes(libraryFilters.system))libraryFilters.system='';
-   if(!sources.includes(libraryFilters.source))libraryFilters.source='';
-   if(!collections.includes(libraryFilters.collection))libraryFilters.collection='';
+   const showSystems=systems.length>1||(systems.length===1&&titles.some(record=>!record.system));
+   const showSources=sources.length>1;
+   const showCollections=collections.length>0&&titles.length>0;
+   if(!showSystems||!systems.includes(libraryFilters.system))libraryFilters.system='';
+   if(!showSources||!sources.includes(libraryFilters.source))libraryFilters.source='';
+   if(!showCollections||!collections.includes(libraryFilters.collection))libraryFilters.collection='';
    const systemLabel=value=>value==='browser'?'Browser game':librarySystemNames.get(value)||value;
-   const renderChips=(container,values,selected,onSelect,labelFor=value=>value)=>{
-    const buttons=[['All',''],...values.map(value=>[labelFor(value),value])].map(([label,value])=>{
+   const renderChips=(container,visible,values,selected,onSelect,allLabel,labelFor=value=>value)=>{
+    if(!container)return;
+    if(!visible||!values.length){
+     container.replaceChildren();
+     container.hidden=true;
+     return;
+    }
+    const buttons=[[allLabel,''],...values.map(value=>[labelFor(value),value])].map(([label,value])=>{
      const button=document.createElement('button');button.type='button';button.className='lp-filter-chip';button.textContent=label;
      button.setAttribute('aria-pressed',String(selected===value));
      button.addEventListener('click',()=>onSelect(value));return button;
     });
+    container.hidden=false;
     container.replaceChildren(...buttons);
    };
    const refreshFilter=(key,value)=>{libraryFilters[key]=value;refresh({forceDb:false}).catch(error=>msg('Could not refresh the library: '+error.message,false,'error'))};
-   renderChips($('library-system-filters'),systems,libraryFilters.system,value=>refreshFilter('system',value),systemLabel);
-   renderChips($('library-source-filters'),sources,libraryFilters.source,value=>refreshFilter('source',value),value=>value.replace(/[-_]/g,' '));
-   renderChips($('library-collection-filters'),collections,libraryFilters.collection,value=>refreshFilter('collection',value));
+   renderChips($('library-system-filters'),showSystems,systems,libraryFilters.system,value=>refreshFilter('system',value),'All systems',systemLabel);
+   renderChips($('library-source-filters'),showSources,sources,libraryFilters.source,value=>refreshFilter('source',value),'All sources',value=>value.replace(/[-_]/g,' '));
+   renderChips($('library-collection-filters'),showCollections,collections,libraryFilters.collection,value=>refreshFilter('collection',value),'All collections');
+   const libraryFiltersRow=$('library-filters');
+   if(libraryFiltersRow)libraryFiltersRow.hidden=!(showSystems||showSources||showCollections);
    const detailsFor=record=>state.games[libraryKey(record)]||{};
    const displayName=record=>detailsFor(record).title||record.name;
    const filtered=titles.filter(record=>{

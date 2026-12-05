@@ -223,8 +223,10 @@
      </section>
 
      <section id="drop" class="lp-drop hub-dropzone" aria-label="Choose a local file or drop it here">
-      <span class="hub-drop-icon"><svg data-lucide="file-plus-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
-      <h2 class="lp-drop-title">Drop ROM, Archive, or Build</h2>
+      <div class="hub-drop-head">
+       <span class="hub-drop-icon" aria-hidden="true"><svg data-lucide="file-plus-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+       <h2 class="lp-drop-title">Drop ROM, Archive, or Build</h2>
+      </div>
       <p class="lp-drop-subtitle">ROMs, .zip, .rar, .7z, .swf, .py, RPG Maker, Godot, Unity, or HTML</p>
       <div class="hub-drop-controls">
        <button class="lp-primary" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Browse file</span></button>
@@ -260,10 +262,10 @@
       </div>
      </div>
 
-     <div class="lp-library-filters">
-      <div id="library-system-filters" class="lp-chip-group" aria-label="Filter by system"></div>
-      <div id="library-source-filters" class="lp-chip-group" aria-label="Filter by source"></div>
-      <div id="library-collection-filters" class="lp-chip-group" aria-label="Filter by collection"></div>
+     <div id="library-filters" class="lp-library-filters" hidden>
+      <div id="library-system-filters" class="lp-chip-group" aria-label="Filter by system" hidden></div>
+      <div id="library-source-filters" class="lp-chip-group" aria-label="Filter by source" hidden></div>
+      <div id="library-collection-filters" class="lp-chip-group" aria-label="Filter by collection" hidden></div>
      </div>
 
      <div id="library-loading" class="hub-library-loading" role="status" aria-live="polite">
@@ -287,8 +289,10 @@
    <section id="panel-play" class="lp-tabpanel lp-play-panel" role="tabpanel" aria-labelledby="tab-play" tabindex="0" hidden>
     <div id="play-empty" class="lp-play-empty">
      <div class="hub-play-empty-card">
-      <span class="hub-play-empty-icon"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
-      <h2>No active session</h2>
+      <div class="hub-play-empty-head">
+       <span class="hub-play-empty-icon" aria-hidden="true"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+       <h2>No active session</h2>
+      </div>
       <p>Pick any title from your Library or drop a file anywhere to launch it on the WebGL2 Upscaler stage.</p>
       <div class="hub-play-empty-actions">
        <button id="play-empty-browse" class="lp-primary" type="button"><svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Open Library</span></button>
