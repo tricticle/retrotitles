@@ -5022,11 +5022,9 @@ function sendSafeAreaToFrame(insets = null) {
   const win = $('fr')?.contentWindow;
   if (!win) return;
   const active = softFullscreen || hasNativeFullscreen();
-  const frameTop = active && insets ? (insets.frameTop || 0) : 0;
-  const frameRight = active && insets ? (insets.frameRight || 0) : 0;
-  const frameLeft = active && insets ? (insets.frameLeft || 0) : 0;
+  const safe = active ? (insets || computeFullscreenInsets()) : null;
   try {
-    win.postMessage({ type: 'rt-safe-area', top: frameTop, right: frameRight, bottom: 0, left: frameLeft, fullscreen: active, hostPadded: active }, '*');
+    win.postMessage({ type: 'rt-safe-area', top: safe ? Math.max(safe.top, safe.frameTop) : 0, right: safe ? Math.max(safe.right, safe.frameRight) : 0, bottom: safe?.bottom || 0, left: safe ? Math.max(safe.left, safe.frameLeft) : 0, fullscreen: active, hostPadded: false }, '*');
   } catch (e) {}
 }
 function notifyFrameResize() {
@@ -5051,18 +5049,6 @@ function syncFullscreenViewport() {
   syncIosPwaMode();
   const insets = computeFullscreenInsets();
   player.classList.toggle('is-landscape', insets.isLandscape);
-  if (softFullscreen) {
-    player.style.setProperty('--rt-fs-top', insets.vTop + 'px');
-    player.style.setProperty('--rt-fs-left', insets.vLeft + 'px');
-    player.style.setProperty('--rt-fs-width', insets.vw + 'px');
-    player.style.setProperty('--rt-fs-height', insets.vh + 'px');
-    player.style.removeProperty('--rt-fs-right');
-    player.style.removeProperty('--rt-fs-bottom');
-  } else {
-    ['--rt-fs-top', '--rt-fs-right', '--rt-fs-bottom', '--rt-fs-left', '--rt-fs-width', '--rt-fs-height'].forEach(prop => {
-      player.style.removeProperty(prop);
-    });
-  }
   const setOrClearSafeProp = (prop, value) => {
     if (value > 0) player.style.setProperty(prop, value + 'px');
     else player.style.removeProperty(prop);
