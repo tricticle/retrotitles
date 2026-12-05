@@ -199,7 +199,7 @@ const b64 = buf => {
   return btoa(s);
 };
 const esc = s => s.replace(/<\/script/gi, '<\\/script');
-const HEAD = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>retrotitles</title>';
+const HEAD = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>retrotitles</title>';
 
 const CORES = {
   a52: 'atari5200', a26: 'atari2600', a78: 'atari7800', vb: 'vb', vboy: 'vb',
@@ -1060,6 +1060,14 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     });
     window.addEventListener('message', ev => {
       if (ev.source !== parent) return;
+      if (ev.data?.type === 'rt-safe-area') {
+        const rootStyle = document.documentElement.style;
+        rootStyle.setProperty('--rt-safe-top', Math.max(0, Number(ev.data.top) || 0) + 'px');
+        rootStyle.setProperty('--rt-safe-right', Math.max(0, Number(ev.data.right) || 0) + 'px');
+        rootStyle.setProperty('--rt-safe-bottom', Math.max(0, Number(ev.data.bottom) || 0) + 'px');
+        rootStyle.setProperty('--rt-safe-left', Math.max(0, Number(ev.data.left) || 0) + 'px');
+        return;
+      }
       if (ev.data?.type === 'rt-touch-overlay') {
         touchOverlayActive = Boolean(ev.data.enabled);
         activeControlTouchIds.clear();
@@ -1121,22 +1129,25 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     'html:not([data-rt-touch-overlay="on"]) .ejs_virtualGamepad_parent{display:none!important;pointer-events:none!important}' +
     'html[data-rt-touch-overlay="on"],html[data-rt-touch-overlay="on"] body,html[data-rt-touch-overlay="on"] #game,html[data-rt-touch-overlay="on"] canvas{touch-action:none!important;overscroll-behavior:none!important;-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}' +
     'html[data-rt-touch-overlay="on"] .ejs_settings_parent,html[data-rt-touch-overlay="on"] .ejs_menu_bar,html[data-rt-touch-overlay="on"] .ejs_popup_container{touch-action:auto!important}' +
+    '.ejs_virtualGamepad_parent{bottom:calc(50px + var(--rt-safe-bottom, env(safe-area-inset-bottom, 0px)))!important}' +
     '.ejs_virtualGamepad_button{background:rgba(19,22,28,.78)!important;border:1px solid rgba(232,236,242,.28)!important;color:#e8ecf2!important;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 4px 12px rgba(0,0,0,.35);touch-action:none}' +
     '.ejs_virtualGamepad_button_down{background:rgba(240,180,76,.9)!important;color:#13161c!important;border-color:#ffe3a8!important}' +
     '.ejs_dpad_bar{background:rgba(120,130,150,.72)!important}' +
-    '.ejs_virtualGamepad_left{width:128px!important;height:128px!important;left:10px!important;bottom:44px!important}' +
+    '.ejs_virtualGamepad_left{width:128px!important;height:128px!important;left:max(10px, var(--rt-safe-left, env(safe-area-inset-left, 0px)))!important;bottom:44px!important}' +
     'html[data-rt-move-mode="both"] .ejs_virtualGamepad_left{width:128px!important;height:212px!important}' +
     '.ejs_virtualGamepad_left .b_stick{position:absolute!important;left:0!important;bottom:0!important;width:100%!important;height:122px!important}' +
     'html[data-rt-move-mode="both"] .ejs_virtualGamepad_left .b_stick{height:112px!important}' +
+    '.ejs_virtualGamepad_left .b_stick::after{content:"";position:absolute;top:-4px;left:-12px;right:-12px;bottom:-14px;border-radius:50%}' +
     '.ejs_virtualGamepad_left .b_dpad{position:absolute!important;left:50%!important;top:0!important;transform:translateX(-50%);width:92px!important;height:92px!important;z-index:2}' +
+    '.ejs_virtualGamepad_right{right:max(10px, var(--rt-safe-right, env(safe-area-inset-right, 0px)))!important}' +
     '@media (max-width:560px),(max-height:460px){' +
-    '.ejs_virtualGamepad_parent{bottom:34px!important}' +
-    '.ejs_virtualGamepad_left{width:98px!important;height:98px!important;left:8px!important;bottom:34px!important}' +
-    'html[data-rt-move-mode="both"] .ejs_virtualGamepad_left{width:98px!important;height:172px!important}' +
-    '.ejs_virtualGamepad_left .b_stick{height:96px!important}' +
-    'html[data-rt-move-mode="both"] .ejs_virtualGamepad_left .b_stick{height:88px!important}' +
+    '.ejs_virtualGamepad_parent{bottom:calc(36px + var(--rt-safe-bottom, env(safe-area-inset-bottom, 0px)))!important}' +
+    '.ejs_virtualGamepad_left{width:104px!important;height:104px!important;left:max(8px, var(--rt-safe-left, env(safe-area-inset-left, 0px)))!important;bottom:34px!important}' +
+    'html[data-rt-move-mode="both"] .ejs_virtualGamepad_left{width:104px!important;height:186px!important}' +
+    '.ejs_virtualGamepad_left .b_stick{height:102px!important}' +
+    'html[data-rt-move-mode="both"] .ejs_virtualGamepad_left .b_stick{height:100px!important}' +
     '.ejs_virtualGamepad_left .b_dpad{width:72px!important;height:72px!important}' +
-    '.ejs_virtualGamepad_right{width:110px!important;height:110px!important;right:8px!important;bottom:34px!important}' +
+    '.ejs_virtualGamepad_right{width:110px!important;height:110px!important;right:max(8px, var(--rt-safe-right, env(safe-area-inset-right, 0px)))!important;bottom:34px!important}' +
     '.ejs_virtualGamepad_right .ejs_virtualGamepad_button{width:38px!important;height:38px!important;line-height:36px!important;font-size:15px!important}' +
     '.ejs_virtualGamepad_right .b_x{left:36px!important;top:0!important}' +
     '.ejs_virtualGamepad_right .b_y{left:0!important;top:36px!important}' +
@@ -1144,12 +1155,12 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     '.ejs_virtualGamepad_right .b_b{left:36px!important;top:72px!important;right:auto!important}' +
     '.ejs_virtualGamepad_right .b_c{left:72px!important;top:72px!important;right:auto!important}' +
     '.ejs_virtualGamepad_right .b_z{left:72px!important;top:0!important;right:auto!important}' +
-    '.ejs_virtualGamepad_bottom{bottom:6px!important;width:116px!important;margin-left:-58px!important;height:26px!important}' +
+    '.ejs_virtualGamepad_bottom{bottom:10px!important;width:116px!important;margin-left:-58px!important;height:26px!important}' +
     '.ejs_virtualGamepad_bottom .ejs_virtualGamepad_button{width:50px!important;height:26px!important;line-height:24px!important;font-size:11px!important;top:0!important}' +
     '.ejs_virtualGamepad_bottom .b_select,.ejs_virtualGamepad_bottom .b_mode{left:4px!important}' +
     '.ejs_virtualGamepad_bottom .b_start,.ejs_virtualGamepad_bottom .b_reset{left:62px!important}' +
     '.ejs_virtualGamepad_bottom .b_speed_fast,.ejs_virtualGamepad_bottom .b_speed_slow{display:none!important}' +
-    '.ejs_virtualGamepad_top{top:6px!important;bottom:auto!important}' +
+    '.ejs_virtualGamepad_top{top:calc(6px + var(--rt-safe-top, env(safe-area-inset-top, 0px)))!important;bottom:auto!important}' +
     '.ejs_virtualGamepad_top .b_l,.ejs_virtualGamepad_top .b_r{top:2px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
     '.ejs_virtualGamepad_left .b_l,.ejs_virtualGamepad_left .b_l2{top:-38px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
     '.ejs_virtualGamepad_right .b_r,.ejs_virtualGamepad_right .b_r2{top:-38px!important;width:44px!important;height:26px!important;line-height:24px!important;font-size:11px!important}' +
@@ -1745,11 +1756,13 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     prevPadActions.clear();
     physStickActive = false;
   }
+  var resetVisualControls = null;
   function releaseAll() {
     pointerActions.forEach(function (_, id) { releasePointer(id); });
     releasePhysicalInputs();
     Object.keys(actionPresses).forEach(function (action) { actionPresses[action] = 1; release(action); });
     vAxes[0] = vAxes[1] = vAxes[2] = vAxes[3] = 0;
+    if (resetVisualControls) resetVisualControls();
   }
 
   function isPadBindingActive(padObj, bindStr, dz) {
@@ -1904,24 +1917,28 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       if (doneButton) doneButton.style.display = layoutMode ? 'flex' : 'none';
       if (layoutMode) { releaseAll(); pn.style.display = 'none'; doneButton.focus(); }
     }
-    function bot(n) { return 'bottom:calc(' + n + 'px + env(safe-area-inset-bottom,0px));'; }
-    function topEdge(n) { return 'top:calc(' + n + 'px + env(safe-area-inset-top,0px));'; }
+    function bot(n) { return 'bottom:calc(' + n + 'px + var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)));'; }
+    function topEdge(n) { return 'top:calc(' + n + 'px + var(--rt-safe-top, env(safe-area-inset-top,0px)));'; }
+    function leftEdge(n) { return 'max(' + n + 'px,var(--rt-safe-left, env(safe-area-inset-left,0px)))'; }
+    function rightEdge(n) { return 'max(' + n + 'px,var(--rt-safe-right, env(safe-area-inset-right,0px)))'; }
     var st = document.createElement('style');
     st.textContent =
       '#grc{--grc-size:clamp(38px,10.5vw,54px);--grc-stick:clamp(90px,24vw,134px);--grc-pad:clamp(76px,20vw,108px);position:fixed;inset:0;z-index:2147483647;pointer-events:none;display:none;font:700 12px system-ui,sans-serif;user-select:none;-webkit-user-select:none}' +
       '#grc *{box-sizing:border-box;touch-action:none}' +
       '.grb{position:absolute;display:flex;align-items:center;justify-content:center;pointer-events:auto;border:1px solid rgba(232,236,242,.26);border-radius:50%;background:rgba(19,22,28,.8);color:#e8ecf2;font:inherit;box-shadow:0 6px 20px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.06);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);-webkit-tap-highlight-color:transparent;transition:transform 80ms ease,background-color 80ms ease}' +
-      '.grb.on,.grb:active{background:rgba(240,180,76,.92);color:#13161c;border-color:#ffe3a8;transform:scale(.94)}' +
+      '.grbutton.on,.grbutton:active{background:rgba(240,180,76,.92);color:#13161c;border-color:#ffe3a8;transform:scale(.94)}' +
       '.grb:focus-visible{outline:2px solid #f0b44c;outline-offset:2px}' +
-      '.grstick{left:max(10px,env(safe-area-inset-left,0px));' + bot(14) + 'width:var(--grc-stick);height:var(--grc-stick);border-color:rgba(240,180,76,.42);background:radial-gradient(circle,rgba(240,180,76,.14) 0 28%,rgba(19,22,28,.84) 29% 100%)}' +
+      '.grstick{left:' + leftEdge(10) + ';' + bot(18) + 'width:var(--grc-stick);height:var(--grc-stick);border-color:rgba(240,180,76,.42);background:radial-gradient(circle,rgba(240,180,76,.14) 0 28%,rgba(19,22,28,.84) 29% 100%);transition:none}' +
+      '.grstick::before{content:"";position:absolute;top:-4px;left:-14px;right:-14px;bottom:-16px;border-radius:50%;pointer-events:auto}' +
       '.grstick-ring{position:absolute;inset:18%;border:1px dashed rgba(232,236,242,.18);border-radius:50%;pointer-events:none}' +
       '.grstick-knob{position:absolute;left:50%;top:50%;width:42%;height:42%;transform:translate(-50%,-50%);border:2px solid rgba(240,180,76,.85);border-radius:50%;background:radial-gradient(circle at 35% 35%,#3c4456,#1b202b);box-shadow:0 4px 14px rgba(0,0,0,.55);pointer-events:none;transition:box-shadow 90ms ease}' +
       '.grstick.is-moving .grstick-knob{box-shadow:0 0 16px rgba(240,180,76,.55),0 4px 14px rgba(0,0,0,.55)}' +
-      '.grdpad{left:max(14px,env(safe-area-inset-left,0px));bottom:calc(var(--grc-stick) + 22px + env(safe-area-inset-bottom,0px));width:var(--grc-pad);height:var(--grc-pad);border-radius:14px;background:rgba(19,22,28,.8);border-color:rgba(232,236,242,.2)}' +
-      '#grc[data-move-mode="dpad"] .grdpad{' + bot(14) + 'width:var(--grc-stick);height:var(--grc-stick);border-radius:50%}' +
+      '.grdpad{left:' + leftEdge(14) + ';bottom:calc(var(--grc-stick) + 26px + var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)));width:var(--grc-pad);height:var(--grc-pad);border-radius:14px;background:rgba(19,22,28,.8);border-color:rgba(232,236,242,.2);transition:none}' +
+      '.grdpad::before{content:"";position:absolute;inset:-8px;border-radius:16px;pointer-events:auto}' +
+      '#grc[data-move-mode="dpad"] .grdpad{' + bot(18) + 'width:var(--grc-stick);height:var(--grc-stick);border-radius:50%}' +
       '#grc[data-move-mode="dpad"] .grstick{display:none!important}' +
       '#grc[data-move-mode="joystick"] .grdpad{display:none!important}' +
-      '@media (max-height:410px){#grc[data-move-mode="both"] .grdpad{left:calc(max(10px,env(safe-area-inset-left,0px)) + var(--grc-stick) + 10px);bottom:calc(14px + env(safe-area-inset-bottom,0px))}}' +
+      '@media (max-height:410px){#grc[data-move-mode="both"] .grdpad{left:calc(' + leftEdge(10) + ' + var(--grc-stick) + 10px);bottom:calc(18px + var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)))}}' +
       '.grdpad-cross{position:relative;width:82%;height:82%;pointer-events:none}' +
       '.grdpad-arm{position:absolute;display:grid;place-items:center;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);color:#b2bccb;font-size:10px;transition:background-color 70ms ease,color 70ms ease}' +
       '.grdpad-arm.on{background:rgba(240,180,76,.9);color:#13161c;border-color:#ffe3a8}' +
@@ -1932,18 +1949,18 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       '.grbutton{width:var(--grc-size);height:var(--grc-size);font-size:clamp(12px,3.2vw,14px)}' +
       '.grbutton[data-action="select"]{left:calc(50% - clamp(28px,8vw,38px));' + topEdge(8) + 'width:clamp(46px,13vw,58px);height:30px;transform:translateX(-50%);border-radius:6px;font-size:10px;letter-spacing:.05em}' +
       '.grbutton[data-action="start"]{left:calc(50% + clamp(28px,8vw,38px));' + topEdge(8) + 'width:clamp(48px,13.5vw,62px);height:30px;transform:translateX(-50%);border-radius:6px;font-size:10px;letter-spacing:.05em}' +
-      '.grbutton[data-action="l1"]{left:max(8px,env(safe-area-inset-left,0px));' + topEdge(8) + 'width:clamp(44px,12vw,56px);height:30px;border-radius:8px;font-size:11px}' +
-      '.grbutton[data-action="r1"]{right:calc(max(8px,env(safe-area-inset-right,0px)) + 48px);' + topEdge(8) + 'width:clamp(44px,12vw,56px);height:30px;border-radius:8px;font-size:11px}' +
-      '.grbutton[data-action="b"]{right:calc(max(10px,env(safe-area-inset-right,0px)) + var(--grc-size) * .85);' + bot(14) + '}' +
-      '.grbutton[data-action="a"]{right:max(10px,env(safe-area-inset-right,0px));bottom:calc(14px + var(--grc-size) * .72 + env(safe-area-inset-bottom,0px))}' +
-      '.grbutton[data-action="y"]{right:calc(max(10px,env(safe-area-inset-right,0px)) + var(--grc-size) * 1.7);bottom:calc(14px + var(--grc-size) * .72 + env(safe-area-inset-bottom,0px))}' +
-      '.grbutton[data-action="x"]{right:calc(max(10px,env(safe-area-inset-right,0px)) + var(--grc-size) * .85);bottom:calc(14px + var(--grc-size) * 1.44 + env(safe-area-inset-bottom,0px))}' +
-      '#grp{position:fixed;left:8px;right:8px;top:calc(46px + env(safe-area-inset-top,0px));width:auto;max-width:360px;margin:0 auto;max-height:calc(100dvh - 58px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:auto;padding:14px;border:1px solid rgba(232,236,242,.22);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.72);pointer-events:auto;display:none}' +
+      '.grbutton[data-action="l1"]{left:' + leftEdge(8) + ';' + topEdge(8) + 'width:clamp(44px,12vw,56px);height:30px;border-radius:8px;font-size:11px}' +
+      '.grbutton[data-action="r1"]{right:calc(' + rightEdge(8) + ' + 48px);' + topEdge(8) + 'width:clamp(44px,12vw,56px);height:30px;border-radius:8px;font-size:11px}' +
+      '.grbutton[data-action="b"]{right:calc(' + rightEdge(10) + ' + var(--grc-size) * .85);' + bot(18) + '}' +
+      '.grbutton[data-action="a"]{right:' + rightEdge(10) + ';bottom:calc(18px + var(--grc-size) * .72 + var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)))}' +
+      '.grbutton[data-action="y"]{right:calc(' + rightEdge(10) + ' + var(--grc-size) * 1.7);bottom:calc(18px + var(--grc-size) * .72 + var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)))}' +
+      '.grbutton[data-action="x"]{right:calc(' + rightEdge(10) + ' + var(--grc-size) * .85);bottom:calc(18px + var(--grc-size) * 1.44 + var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)))}' +
+      '#grp{position:fixed;left:8px;right:8px;top:calc(46px + var(--rt-safe-top, env(safe-area-inset-top,0px)));width:auto;max-width:360px;margin:0 auto;max-height:calc(100dvh - 58px - var(--rt-safe-top, env(safe-area-inset-top,0px)) - var(--rt-safe-bottom, env(safe-area-inset-bottom,0px)));overflow:auto;padding:14px;border:1px solid rgba(232,236,242,.22);border-radius:12px;background:#1a1e26;color:#e8ecf2;box-shadow:0 18px 48px rgba(0,0,0,.72);pointer-events:auto;display:none}' +
       '#grp,#grp *{touch-action:auto}#grp [data-title]{margin:0 0 10px;font-size:14px}#grp label{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:42px;margin:0;border-top:1px solid rgba(232,236,242,.08);font-size:12.5px}' +
       '#grp select,#grp button{min-height:36px;padding:0 10px;border:1px solid rgba(232,236,242,.18);border-radius:6px;background:#0e1015;color:#e8ecf2;font:inherit}#grp .gr-actions{display:flex;gap:8px;margin-top:12px}#grp .gr-actions button{flex:1;min-height:40px}';
     (document.head || document.documentElement).appendChild(st);
     var layoutStyle = document.createElement('style');
-    layoutStyle.textContent = '#grc.is-arranging:before{content:"Drag stick, d-pad, or buttons to reposition · tap Done when finished";position:fixed;z-index:0;top:calc(64px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:8px 13px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(14,16,21,.94);color:#e8ecf2;font:600 11px/1.3 system-ui,sans-serif;text-align:center;pointer-events:none}#grc.is-arranging .grb[data-control-key]{outline:2px dashed #f0b44c;outline-offset:3px;cursor:grab}#grc .gr-edit-done{position:fixed;z-index:2;font-size:12px;background:#f0b44c;color:#13161c;border-color:transparent}#grp .gr-arrange{display:flex;width:100%;min-height:36px;align-items:center;justify-content:center;margin:8px 0 0;padding:0 12px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(240,180,76,.14);color:#f0b44c;font:700 12px system-ui,sans-serif}#grp .gr-arrange-hint{margin:6px 0 10px;color:#8a94a6;font:11px/1.4 system-ui,sans-serif}';
+    layoutStyle.textContent = '#grc.is-arranging:before{content:"Drag stick, d-pad, or buttons to reposition · tap Done when finished";position:fixed;z-index:0;top:calc(64px + var(--rt-safe-top, env(safe-area-inset-top,0px)));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:8px 13px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(14,16,21,.94);color:#e8ecf2;font:600 11px/1.3 system-ui,sans-serif;text-align:center;pointer-events:none}#grc.is-arranging .grb[data-control-key]{outline:2px dashed #f0b44c;outline-offset:3px;cursor:grab}#grc .gr-edit-done{position:fixed;z-index:2;font-size:12px;background:#f0b44c;color:#13161c;border-color:transparent}#grp .gr-arrange{display:flex;width:100%;min-height:36px;align-items:center;justify-content:center;margin:8px 0 0;padding:0 12px;border:1px solid rgba(240,180,76,.45);border-radius:6px;background:rgba(240,180,76,.14);color:#f0b44c;font:700 12px system-ui,sans-serif}#grp .gr-arrange-hint{margin:6px 0 10px;color:#8a94a6;font:11px/1.4 system-ui,sans-serif}';
     (document.head || document.documentElement).appendChild(layoutStyle);
 
     var root = document.createElement('div');
@@ -2023,7 +2040,6 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     });
     window.addEventListener('pointermove', function (e) { if (!layoutMode && stickPointerId !== null && e.pointerId === stickPointerId) moveStick(e); }, true);
     ['pointerup', 'pointercancel'].forEach(function (type) { window.addEventListener(type, endStick, true); });
-    stickEl.addEventListener('lostpointercapture', endStick);
 
     // 2. Tactile D-Pad Buttons (per-pointerId isolation)
     var base = box('', '', 'div');
@@ -2074,7 +2090,17 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     });
     window.addEventListener('pointermove', function (e) { if (!layoutMode && padPointerId !== null && e.pointerId === padPointerId) mvPad(e); }, true);
     ['pointerup', 'pointercancel'].forEach(function (type) { window.addEventListener(type, endPad, true); });
-    base.addEventListener('lostpointercapture', endPad);
+    resetVisualControls = function () {
+      stickPointerId = null;
+      padPointerId = null;
+      stickPointerActive = false;
+      stickWasMoving = false;
+      prevPadDirs = [];
+      stickEl.classList.remove('is-moving');
+      stickKnob.style.left = '50%';
+      stickKnob.style.top = '50%';
+      Object.keys(arms).forEach(function (d) { arms[d].classList.remove('on'); });
+    };
 
     // 3. Action, Shoulder & System Buttons (supports simultaneous multi-touch across any number of buttons)
     function btn(action, label, css) {
@@ -2200,12 +2226,12 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       actions.append(reset, resetLayout, close); pn.appendChild(actions);
     }
 
-    var gear = box('right:max(8px,env(safe-area-inset-right,0px));' + topEdge(8) + 'width:42px;height:30px;opacity:.92', 'Pad', 'button');
+    var gear = box('right:' + rightEdge(8) + ';' + topEdge(8) + 'width:42px;height:30px;opacity:.92', 'Pad', 'button');
     gear.classList.add('grbutton'); gear.style.borderRadius = '8px'; gear.style.fontSize = '11px';
     gear.setAttribute('aria-label', 'Touch and joystick settings');
     gear.addEventListener('click', function () { build(); pn.style.display = pn.style.display === 'block' ? 'none' : 'block'; });
 
-    doneButton = box('left:50%;top:calc(46px + env(safe-area-inset-top,0px));width:auto;height:38px;padding:0 16px;display:none;transform:translateX(-50%);border-radius:6px', 'Done arranging', 'button');
+    doneButton = box('left:50%;top:calc(46px + var(--rt-safe-top, env(safe-area-inset-top,0px)));width:auto;height:38px;padding:0 16px;display:none;transform:translateX(-50%);border-radius:6px', 'Done arranging', 'button');
     doneButton.classList.add('gr-edit-done');
     doneButton.addEventListener('click', function () { setLayoutMode(false); gear.focus(); });
 
@@ -2242,6 +2268,14 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
 
   addEventListener('message', function (e) {
     if (e.source !== parent) return;
+    if (e.data && e.data.type === 'rt-safe-area') {
+      var rs = document.documentElement.style;
+      rs.setProperty('--rt-safe-top', Math.max(0, Number(e.data.top) || 0) + 'px');
+      rs.setProperty('--rt-safe-right', Math.max(0, Number(e.data.right) || 0) + 'px');
+      rs.setProperty('--rt-safe-bottom', Math.max(0, Number(e.data.bottom) || 0) + 'px');
+      rs.setProperty('--rt-safe-left', Math.max(0, Number(e.data.left) || 0) + 'px');
+      return;
+    }
     if (e.data && e.data.type === 'rt-controls-update') {
       if (e.data.fullMap && typeof e.data.fullMap === 'object') map = cloneFullMap(e.data.fullMap);
       if (e.data.prefs && typeof e.data.prefs === 'object' && !Array.isArray(e.data.prefs)) {
@@ -4931,26 +4965,114 @@ window.addEventListener('message', event => {
     const showControls = shouldShowTouchControls();
     setTouchControlsActive(showControls);
     $('fr').contentWindow?.postMessage({ type: 'rt-touch-overlay', enabled: showControls }, '*');
+    sendSafeAreaToFrame();
     syncGameSettings();
   }
 });
-$('fr').addEventListener('load', syncGameSettings);
+$('fr').addEventListener('load', () => {
+  sendSafeAreaToFrame();
+  syncGameSettings();
+});
 
 /* ==================== THEATER MODE & FULLSCREEN ==================== */
 let softFullscreen = false, fullscreenScrollY = 0;
+let safeProbeEl = null, fullscreenSyncTimers = [];
 const hasNativeFullscreen = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+function readHostEnvSafeArea() {
+  if (!safeProbeEl && document.body) {
+    safeProbeEl = document.createElement('div');
+    safeProbeEl.setAttribute('aria-hidden', 'true');
+    safeProbeEl.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);width:0;height:0;overflow:hidden';
+    document.body.appendChild(safeProbeEl);
+  }
+  if (!safeProbeEl) return { top: 0, right: 0, bottom: 0, left: 0 };
+  const cs = getComputedStyle(safeProbeEl);
+  return {
+    top: Math.max(0, Math.round(parseFloat(cs.paddingTop) || 0)),
+    right: Math.max(0, Math.round(parseFloat(cs.paddingRight) || 0)),
+    bottom: Math.max(0, Math.round(parseFloat(cs.paddingBottom) || 0)),
+    left: Math.max(0, Math.round(parseFloat(cs.paddingLeft) || 0))
+  };
+}
+function computeFullscreenInsets() {
+  const env = readHostEnvSafeArea();
+  const vv = window.visualViewport;
+  const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+  const vh = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
+  const vTop = Math.max(0, Math.round(vv ? vv.offsetTop : 0));
+  const vLeft = Math.max(0, Math.round(vv ? vv.offsetLeft : 0));
+  let bottom = env.bottom;
+  if (isIOSWebKit()) {
+    const maxDim = Math.max(window.screen?.width || 0, window.screen?.height || 0);
+    const hasGestureBar = env.bottom > 0 || maxDim >= 780;
+    if (hasGestureBar) {
+      bottom = Math.max(bottom, vw > vh ? 26 : 36);
+    }
+  }
+  return { top: env.top, right: env.right, bottom, left: env.left, vw, vh, vTop, vLeft };
+}
+function sendSafeAreaToFrame() {
+  const win = $('fr')?.contentWindow;
+  if (!win) return;
+  const active = softFullscreen || hasNativeFullscreen();
+  try {
+    win.postMessage({ type: 'rt-safe-area', top: 0, right: 0, bottom: 0, left: 0, fullscreen: active, hostPadded: active }, '*');
+  } catch (e) {}
+}
+function syncFullscreenViewport() {
+  const player = $('player');
+  if (!player) return;
+  if (!softFullscreen) {
+    ['--rt-fs-top', '--rt-fs-left', '--rt-fs-width', '--rt-fs-height', '--rt-safe-top', '--rt-safe-right', '--rt-safe-bottom', '--rt-safe-left'].forEach(prop => {
+      player.style.removeProperty(prop);
+    });
+    sendSafeAreaToFrame();
+    window.__retrotitlesUpscaler?.measurePlayerBox?.();
+    return;
+  }
+  const insets = computeFullscreenInsets();
+  player.style.setProperty('--rt-fs-top', insets.vTop + 'px');
+  player.style.setProperty('--rt-fs-left', insets.vLeft + 'px');
+  player.style.setProperty('--rt-fs-width', insets.vw + 'px');
+  player.style.setProperty('--rt-fs-height', insets.vh + 'px');
+  player.style.setProperty('--rt-safe-top', insets.top + 'px');
+  player.style.setProperty('--rt-safe-right', insets.right + 'px');
+  player.style.setProperty('--rt-safe-bottom', insets.bottom + 'px');
+  player.style.setProperty('--rt-safe-left', insets.left + 'px');
+  sendSafeAreaToFrame();
+  window.__retrotitlesUpscaler?.measurePlayerBox?.();
+}
+function clearFullscreenTimers() {
+  while (fullscreenSyncTimers.length) clearTimeout(fullscreenSyncTimers.pop());
+}
+const lockFullscreenTouchScroll = event => {
+  if (!softFullscreen) return;
+  event.preventDefault();
+};
 function syncFullscreenControls() {
   const active = softFullscreen || hasNativeFullscreen();
   $('fs').setAttribute('aria-pressed', String(active));
   $('fs-label').textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+  sendSafeAreaToFrame();
+  window.__retrotitlesUpscaler?.measurePlayerBox?.();
 }
 function setSoftFullscreen(active) {
   softFullscreen = active;
+  clearFullscreenTimers();
   $('stage').classList.toggle('lp-fullscreen-active', active);
   $('player').classList.toggle('lp-soft-fullscreen', active);
   document.documentElement.classList.toggle('lp-fullscreen-lock', active);
   document.body.classList.toggle('lp-fullscreen-lock', active);
-  if (!active) window.scrollTo(0, fullscreenScrollY);
+  if (active) {
+    document.addEventListener('touchmove', lockFullscreenTouchScroll, { passive: false });
+    syncFullscreenViewport();
+    fullscreenSyncTimers.push(setTimeout(syncFullscreenViewport, 120));
+    fullscreenSyncTimers.push(setTimeout(syncFullscreenViewport, 360));
+  } else {
+    document.removeEventListener('touchmove', lockFullscreenTouchScroll, { passive: false });
+    syncFullscreenViewport();
+    requestAnimationFrame(() => window.scrollTo(0, fullscreenScrollY));
+  }
   syncFullscreenControls();
 }
 async function exitFullscreen() {
@@ -4960,7 +5082,7 @@ async function exitFullscreen() {
     else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
   } catch (e) {}
   syncFullscreenControls();
-  $('fs').focus();
+  if (!hasTouchInput()) $('fs').focus({ preventScroll: true });
 }
 async function enterFullscreen() {
   const player = $('player'), request = player.requestFullscreen || player.webkitRequestFullscreen;
@@ -4969,11 +5091,20 @@ async function enterFullscreen() {
   }
   fullscreenScrollY = window.scrollY || window.pageYOffset || 0;
   setSoftFullscreen(true);
-  $('fs-exit').focus();
+  if (!hasTouchInput()) $('fs-exit').focus({ preventScroll: true });
 }
 async function toggleFullscreen() { if (softFullscreen || hasNativeFullscreen()) await exitFullscreen(); else await enterFullscreen(); }
 document.addEventListener('fullscreenchange', syncFullscreenControls);
 document.addEventListener('webkitfullscreenchange', syncFullscreenControls);
+window.addEventListener('resize', () => { if (softFullscreen) syncFullscreenViewport(); });
+window.addEventListener('orientationchange', () => {
+  if (!softFullscreen) return;
+  syncFullscreenViewport();
+  setTimeout(syncFullscreenViewport, 180);
+  setTimeout(syncFullscreenViewport, 420);
+});
+window.visualViewport?.addEventListener('resize', () => { if (softFullscreen) syncFullscreenViewport(); });
+window.visualViewport?.addEventListener('scroll', () => { if (softFullscreen) syncFullscreenViewport(); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && softFullscreen) { e.preventDefault(); exitFullscreen(); }
   else if (e.key === 'Escape' && document.querySelector('.hub-shell')?.classList.contains('is-theater')) {
@@ -5381,6 +5512,7 @@ window.addEventListener('message', event => {
       $('fr').contentWindow.postMessage(showControls ? 'gr-show' : 'gr-hide', '*');
     }
     $('fr').contentWindow.postMessage({ type: 'rt-touch-overlay', enabled: showControls }, '*');
+    sendSafeAreaToFrame();
     syncGameSettings(); return;
   }
   if (event.source === $('fr').contentWindow && event.data?.type === 'rt-controls-save') {

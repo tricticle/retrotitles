@@ -823,10 +823,15 @@
 
     measurePlayerBox() {
       if (!this.playerBox) return;
-      const rect = this.playerBox.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        this.boxWidth = rect.width;
-        this.boxHeight = rect.height;
+      const pRect = this.playerBox.getBoundingClientRect();
+      const fRect = this.iframe ? this.iframe.getBoundingClientRect() : pRect;
+      const useFrame = fRect.width > 0 && fRect.height > 0;
+      const target = useFrame ? fRect : pRect;
+      if (target.width > 0 && target.height > 0) {
+        this.boxOffsetX = useFrame ? (fRect.left - pRect.left) : 0;
+        this.boxOffsetY = useFrame ? (fRect.top - pRect.top) : 0;
+        this.boxWidth = target.width;
+        this.boxHeight = target.height;
         this.lastLayoutKey = '';
         this.needsRedraw = true;
       }
@@ -1075,8 +1080,8 @@
         h = (fitW / ratio) * scaleMult;
       }
       return {
-        x: Math.round((availW - w) / 2),
-        y: Math.round((availH - h) / 2),
+        x: Math.round((this.boxOffsetX || 0) + (availW - w) / 2),
+        y: Math.round((this.boxOffsetY || 0) + (availH - h) / 2),
         w: Math.max(1, Math.round(w)),
         h: Math.max(1, Math.round(h))
       };
