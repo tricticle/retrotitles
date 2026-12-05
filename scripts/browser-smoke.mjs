@@ -26,19 +26,26 @@ async function runProfile(browserType, label, contextOptions) {
   });
 
   const baseUrl = `http://127.0.0.1:${port}/`;
-  let ready = false;
-  for (let i = 0; i < 40; i++) {
-    try {
-      const res = await fetch(baseUrl);
-      if (res.ok) { ready = true; break; }
-    } catch (e) {}
-    await new Promise(r => setTimeout(r, 150));
-  }
-  assert.ok(ready, `server.js did not start for ${label}`);
-
-  const browser = await browserType.launch();
+  let browser;
   try {
-    const context = await browser.newContext(contextOptions);
+    let ready = false;
+    for (let i = 0; i < 40; i++) {
+      try {
+        const res = await fetch(baseUrl);
+        if (res.ok) { ready = true; break; }
+      } catch (e) {}
+      await new Promise(r => setTimeout(r, 150));
+    }
+    assert.ok(ready, `server.js did not start for ${label}`);
+
+    browser = await browserType.launch();
+    const context = await browser.newContext({
+      ...contextOptions,
+      storageState: {
+        cookies: [],
+        origins: [{ origin: new URL(baseUrl).origin, localStorage: [{ name: 'retrotitles-local-runtimes', value: 'true' }] }]
+      }
+    });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
@@ -92,9 +99,11 @@ async function runProfile(browserType, label, contextOptions) {
     assert.deepEqual(errors, [], `${label}: unexpected browser errors: ${errors.join('; ')}`);
     console.log(`PASS browser smoke [${label}]`);
   } finally {
-    await browser.close();
-    child.kill('SIGTERM');
-    await new Promise(r => child.once('exit', r));
+    if (browser) await browser.close();
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      await new Promise(r => child.once('exit', r));
+    }
   }
 }
 

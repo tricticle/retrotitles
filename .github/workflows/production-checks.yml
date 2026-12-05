@@ -2,15 +2,11 @@ name: Production Pre-Deploy Checks
 
 on:
   push:
-    branches:
-      - main
-      - master
-      - production
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: prod-checks-${{ github.ref }}
+  group: prod-checks-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -66,7 +62,7 @@ jobs:
 
       - name: Install transient Playwright Chromium & WebKit browsers
         run: |
-          npm install --no-save playwright
+          npm install --no-save --package-lock=false playwright@1.65.2
           npx playwright install --with-deps chromium webkit
 
       - name: Run Desktop, Android & iOS WebKit browser smoke suite
