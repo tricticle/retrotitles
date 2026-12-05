@@ -47,6 +47,15 @@ async function runProfile(browserType, label, contextOptions) {
       }
     });
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const result = transaction.apply(this, args);
+        result.addEventListener('error', event => console.log('[v0] IndexedDB request error:', event.target.error?.name, event.target.error?.message));
+        return result;
+      };
+    });
+    page.on('console', message => { if (message.text().startsWith('[v0]')) console.log(message.text()); });
     const errors = [];
     page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
     page.on('console', msg => {
