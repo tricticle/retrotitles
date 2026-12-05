@@ -3016,31 +3016,10 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
   }
 };
 
-const FULLSCREEN_CANVAS_FN = function () {
-  let active = false;
-  const style = document.createElement('style');
-  style.textContent = 'html[data-rt-fullscreen-fill] canvas[data-rt-fullscreen-canvas]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important}';
-  document.head.appendChild(style);
-  const update = () => {
-    document.querySelectorAll('canvas[data-rt-fullscreen-canvas]').forEach(canvas => canvas.removeAttribute('data-rt-fullscreen-canvas'));
-    document.documentElement.toggleAttribute('data-rt-fullscreen-fill', active);
-    if (!active) return;
-    const canvas = Array.from(document.querySelectorAll('canvas')).filter(item => !item.hidden && getComputedStyle(item).display !== 'none').sort((a, b) => b.width * b.height - a.width * a.height)[0];
-    if (canvas) canvas.setAttribute('data-rt-fullscreen-canvas', '');
-  };
-  window.addEventListener('message', event => {
-    if (event.source !== parent || event.data?.type !== 'rt-safe-area') return;
-    active = Boolean(event.data.fullscreen);
-    update();
-  });
-  window.addEventListener('resize', () => { if (active) update(); });
-};
-
 const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default', live2dInfo = null) => {
   const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
   const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
-  const fullscreenCanvas = includeControls ? '(' + FULLSCREEN_CANVAS_FN.toString() + ')();' : '';
-  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');' + fullscreenCanvas + '</script>';
+  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');</script>';
   const CM = window.__retrotitlesControls;
   const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
   const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 };
@@ -4644,9 +4623,7 @@ function resetTouchControls() { setTouchControlsActive(false); }
 
 function syncEmulatorDisplaySettings() {
   try {
-    const fullscreen = softFullscreen || hasNativeFullscreen();
-    const settings = fullscreen ? { ...displaySettings, aspectRatio: 'stretch', integerScaling: false, displayScale: 'fit' } : displaySettings;
-    $('fr').contentWindow?.postMessage({ type: 'rt-display-settings', settings }, '*');
+    $('fr').contentWindow?.postMessage({ type: 'rt-display-settings', settings: displaySettings }, '*');
     applyTitleCanvasSettings();
   } catch (error) {}
 }
@@ -4700,12 +4677,9 @@ function applyTitleCanvasSettings() {
     const availableWidth = bounds?.width || $('fr').clientWidth;
     const availableHeight = bounds?.height || $('fr').clientHeight;
     const sourceWidth = canvas.width || availableWidth, sourceHeight = canvas.height || availableHeight;
-    const fullscreen = softFullscreen || hasNativeFullscreen();
-    const pixelPerfect = !fullscreen && (displaySettings.integerScaling || displaySettings.displayScale === 'integer');
+    const pixelPerfect = displaySettings.integerScaling || displaySettings.displayScale === 'integer';
     let width, height;
-    if (fullscreen) {
-      width = $('fr').clientWidth; height = $('fr').clientHeight;
-    } else if (pixelPerfect) {
+    if (pixelPerfect) {
       const scale = Math.max(1, Math.floor(Math.min(availableWidth / sourceWidth, availableHeight / sourceHeight)));
       width = sourceWidth * scale; height = sourceHeight * scale;
     } else if (displaySettings.aspectRatio === 'stretch') {
@@ -5069,7 +5043,6 @@ function syncFullscreenViewport() {
     });
     sendSafeAreaToFrame();
     notifyFrameResize();
-    syncEmulatorDisplaySettings();
     window.__retrotitlesUpscaler?.measurePlayerBox?.();
     return;
   }
@@ -5086,7 +5059,6 @@ function syncFullscreenViewport() {
   setOrClearSafeProp('--rt-safe-left', insets.left);
   sendSafeAreaToFrame(insets);
   notifyFrameResize();
-  syncEmulatorDisplaySettings();
   window.__retrotitlesUpscaler?.measurePlayerBox?.();
 }
 function clearFullscreenTimers() {
