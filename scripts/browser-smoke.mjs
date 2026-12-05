@@ -47,6 +47,15 @@ async function runProfile(browserType, label, contextOptions) {
       }
     });
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const result = transaction.apply(this, args);
+        result.addEventListener('error', event => console.log('[v0] IndexedDB request error:', event.target.error?.name, event.target.error?.message));
+        return result;
+      };
+    });
+    page.on('console', message => { if (message.text().startsWith('[v0]')) console.log(message.text()); });
     const errors = [];
     page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
     page.on('console', msg => {
@@ -83,7 +92,12 @@ async function runProfile(browserType, label, contextOptions) {
       buffer: Buffer.from('<!DOCTYPE html><html><body><canvas id="c" width="320" height="240"></canvas><script>const ctx=document.getElementById("c").getContext("2d");ctx.fillStyle="#22aa66";ctx.fillRect(0,0,320,240);<\/script></body></html>')
     });
 
-    await page.waitForSelector('#stage', { state: 'visible', timeout: 10000 });
+    try {
+      await page.waitForSelector('#stage', { state: 'visible', timeout: 10000 });
+    } catch (error) {
+      const status = await page.locator('#msg').innerText();
+      throw new Error(`${label}: title did not open. Status: ${status}. Browser errors: ${errors.join('; ') || 'none'}`, { cause: error });
+    }
     await page.click('#upscaler-drawer-toggle');
     await page.waitForSelector('#upscaler-drawer', { state: 'visible' });
     await page.selectOption('#up-perf-hud', 'detailed');
