@@ -1646,35 +1646,22 @@ svg {
   color-scheme: normal;
 }
 
-/* PRESERVED iPhone 17 / Mobile Soft-Fullscreen & Safe-Area Geometry */
+/* Fullscreen player fills the viewport; controls handle safe-area insets. */
 .lp-player.lp-soft-fullscreen {
   position: fixed;
   z-index: 9999;
-  top: var(--rt-fs-top, 0px);
-  left: var(--rt-fs-left, 0px);
-  width: var(--rt-fs-width, 100vw);
-  height: var(--rt-fs-height, 100dvh);
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
   min-height: 0;
   max-height: none;
   margin: 0;
-  padding:
-    max(var(--rt-safe-top, 0px), env(safe-area-inset-top, 0px))
-    max(var(--rt-safe-right, 0px), env(safe-area-inset-right, 0px))
-    max(var(--rt-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))
-    max(var(--rt-safe-left, 0px), env(safe-area-inset-left, 0px));
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: #000;
   touch-action: none;
   overscroll-behavior: none;
-}
-
-.lp-player.lp-soft-fullscreen.is-landscape {
-  padding:
-    0
-    0
-    max(var(--rt-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))
-    0;
 }
 
 .lp-player.lp-soft-fullscreen.is-landscape .lp-perf-hud {
@@ -1703,11 +1690,7 @@ svg {
   height: 100%;
   min-height: 0;
   max-height: none;
-  padding:
-    max(var(--rt-safe-top, 0px), env(safe-area-inset-top, 0px))
-    max(var(--rt-safe-right, 0px), env(safe-area-inset-right, 0px))
-    max(var(--rt-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))
-    max(var(--rt-safe-left, 0px), env(safe-area-inset-left, 0px));
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: #000;
