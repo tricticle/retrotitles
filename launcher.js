@@ -860,7 +860,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     };
     const isAllowedEjsTouchTarget = target => {
       if (!target || typeof target.closest !== 'function') return false;
-      return Boolean(target.closest('.ejs_virtualGamepad_button, .b_dpad, .ejs_dpad_main, .b_stick, .nipple, .ejs_virtualGamepad_open, .ejs_settings_parent, .ejs_popup_container, .ejs_popup_container *, .ejs_menu_bar, .ejs_menu_bar *, .ejs_context_menu, .ejs_context_menu *, .rt-audio-unlock'));
+      return Boolean(target.closest('.ejs_virtualGamepad_button, .b_dpad, .ejs_dpad_main, .b_stick, .nipple, .ejs_virtualGamepad_open, .ejs_settings_parent, .ejs_popup_container, .ejs_popup_container *, .ejs_menu_bar, .ejs_menu_bar *, .ejs_context_menu, .ejs_context_menu *'));
     };
     const activeControlTouchIds = new Set();
     const activeControlPointerIds = new Set();
@@ -1448,7 +1448,7 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   }
   function isAllowedTouchTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(target.closest('#grc .grb, #grc #grp, #grc .gr-edit-done, .rt-audio-unlock'));
+    return Boolean(target.closest('#grc .grb, #grc #grp, #grc .gr-edit-done'));
   }
   var activeControlTouchIds = new Set();
   var activeControlPointerIds = new Set();
@@ -2717,7 +2717,6 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
   const blockedMedia = new Set();
   let oggDecoderPromise = null;
   let oggQueue = Promise.resolve();
-  let audioPill = null;
 
   const isOggMagic = buf => {
     if (!buf || buf.byteLength < 4) return false;
@@ -2814,17 +2813,13 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
     return out;
   };
 
-  const removePill = () => {
-    if (audioPill) { try { audioPill.remove(); } catch (e) {} audioPill = null; }
-  };
-
   const unlockAllAudio = () => {
     getAllContexts().forEach(ctx => {
       if (!ctx || ctx.state === 'closed') return;
       if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
         try {
           const p = ctx.resume();
-          if (p && typeof p.then === 'function') p.then(() => { if (ctx.state === 'running') removePill(); }).catch(() => {});
+          if (p && typeof p.then === 'function') p.catch(() => {});
         } catch (e) {}
         try {
           const buf = ctx.createBuffer(1, 1, 22050);
@@ -2845,28 +2840,6 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
     }
   };
 
-  const maybeShowAudioPill = () => {
-    if (audioPill || (!navigator.maxTouchPoints && !/Safari/i.test(navigator.userAgent || ''))) return;
-    let hasSuspended = false;
-    getAllContexts().forEach(ctx => {
-      if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) hasSuspended = true;
-    });
-    if (!hasSuspended && !blockedMedia.size) return;
-    const host = document.body || document.documentElement;
-    if (!host) return;
-    audioPill = document.createElement('button');
-    audioPill.type = 'button';
-    audioPill.className = 'rt-audio-unlock';
-    audioPill.textContent = 'Tap to enable sound';
-    audioPill.style.cssText = 'position:fixed;z-index:2147483647;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);padding:8px 16px;border:1px solid rgba(125,176,251,.55);border-radius:999px;background:rgba(21,26,40,.78);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);color:#f8fafd;font:600 12px/1.2 -apple-system,system-ui,sans-serif;box-shadow:0 10px 26px rgba(10,16,32,.36),inset 0 1px 0 rgba(255,255,255,.32);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation';
-    audioPill.addEventListener('click', ev => {
-      ev.stopPropagation();
-      unlockAllAudio();
-      removePill();
-    });
-    host.appendChild(audioPill);
-  };
-
   ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'click', 'keydown'].forEach(evt => {
     window.addEventListener(evt, unlockAllAudio, { capture: true, passive: true });
   });
@@ -2877,14 +2850,6 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
     const Wrapped = function () {
       const ctx = new Orig(...arguments);
       trackedCtxs.add(ctx);
-      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
-        setTimeout(maybeShowAudioPill, 750);
-      }
-      if (typeof ctx.addEventListener === 'function') {
-        ctx.addEventListener('statechange', () => {
-          if (ctx.state === 'running') removePill();
-        });
-      }
       return ctx;
     };
     Wrapped.prototype = Orig.prototype;
@@ -3023,14 +2988,13 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
             return p.catch(err => {
               if (err?.name === 'NotAllowedError') {
                 blockedMedia.add(el);
-                setTimeout(maybeShowAudioPill, 150);
               } else if (!nativeOggSupported && err?.name === 'NotSupportedError' && (el.__rtOriginalSrc || el.currentSrc || el.getAttribute?.('src'))) {
                 const candidate = el.__rtOriginalSrc || el.currentSrc || el.getAttribute('src');
                 if (candidate && !/^(?:blob:|data:)/i.test(candidate)) {
                   transcodeOggMedia(el, candidate);
                   if (el.__rtOggPromise) {
                     return el.__rtOggPromise.then(() => origMediaPlay.call(el).catch(e2 => {
-                      if (e2?.name === 'NotAllowedError') { blockedMedia.add(el); setTimeout(maybeShowAudioPill, 150); }
+                      if (e2?.name === 'NotAllowedError') blockedMedia.add(el);
                       throw e2;
                     }));
                   }
@@ -5018,14 +4982,11 @@ function computeFullscreenInsets() {
   const env = readHostEnvSafeArea();
   const vv = window.visualViewport;
   const standaloneIos = isIOSWebKit() && isStandaloneMode();
-  const rawVw = Math.round(vv ? vv.width : window.innerWidth);
-  const rawVh = Math.round(vv ? vv.height : window.innerHeight);
-  const vw = Math.max(1, standaloneIos ? Math.max(rawVw, window.innerWidth || 0) : rawVw);
-  const vh = Math.max(1, standaloneIos ? Math.max(rawVh, window.innerHeight || 0) : rawVh);
-  const vTop = 0;
-  const vLeft = 0;
+  const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+  const vh = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
+  const isLandscape = vw > vh;
   let top = env.top;
-  if (standaloneIos && document.documentElement.classList.contains('rt-ios-pwa-translucent') && vh > vw) {
+  if (standaloneIos && document.documentElement.classList.contains('rt-ios-pwa-translucent') && !isLandscape) {
     top = Math.max(top, 54);
   }
   let bottom = env.bottom;
@@ -5033,10 +4994,13 @@ function computeFullscreenInsets() {
     const maxDim = Math.max(window.screen?.width || 0, window.screen?.height || 0);
     const hasGestureBar = env.bottom > 0 || maxDim >= 780;
     if (hasGestureBar) {
-      bottom = Math.max(bottom, vw > vh ? 26 : 36);
+      const minClearance = standaloneIos
+        ? (isLandscape ? 28 : 42)
+        : (isLandscape ? 32 : 52);
+      bottom = Math.max(bottom, env.bottom > 0 ? env.bottom + (standaloneIos ? 8 : 14) : minClearance);
     }
   }
-  return { top, right: env.right, bottom, left: env.left, vw, vh, vTop, vLeft };
+  return { top, right: env.right, bottom, left: env.left, vw, vh };
 }
 function sendSafeAreaToFrame() {
   const win = $('fr')?.contentWindow;
@@ -5049,8 +5013,12 @@ function sendSafeAreaToFrame() {
 function syncFullscreenViewport() {
   const player = $('player');
   if (!player) return;
-  if (!softFullscreen) {
-    ['--rt-fs-top', '--rt-fs-left', '--rt-fs-width', '--rt-fs-height', '--rt-safe-top', '--rt-safe-right', '--rt-safe-bottom', '--rt-safe-left'].forEach(prop => {
+  const active = softFullscreen || hasNativeFullscreen();
+  ['--rt-fs-top', '--rt-fs-right', '--rt-fs-bottom', '--rt-fs-left', '--rt-fs-width', '--rt-fs-height'].forEach(prop => {
+    player.style.removeProperty(prop);
+  });
+  if (!active) {
+    ['--rt-safe-top', '--rt-safe-right', '--rt-safe-bottom', '--rt-safe-left'].forEach(prop => {
       player.style.removeProperty(prop);
     });
     sendSafeAreaToFrame();
@@ -5059,10 +5027,6 @@ function syncFullscreenViewport() {
   }
   syncIosPwaMode();
   const insets = computeFullscreenInsets();
-  player.style.setProperty('--rt-fs-top', insets.vTop + 'px');
-  player.style.setProperty('--rt-fs-left', insets.vLeft + 'px');
-  player.style.setProperty('--rt-fs-width', insets.vw + 'px');
-  player.style.setProperty('--rt-fs-height', insets.vh + 'px');
   const setOrClearSafeProp = (prop, value) => {
     if (value > 0) player.style.setProperty(prop, value + 'px');
     else player.style.removeProperty(prop);
@@ -5086,8 +5050,7 @@ function syncFullscreenControls() {
   $('fs').setAttribute('aria-pressed', String(active));
   $('fs-label').textContent = active ? 'Exit fullscreen' : 'Fullscreen';
   syncThemeColorMeta(active);
-  sendSafeAreaToFrame();
-  window.__retrotitlesUpscaler?.measurePlayerBox?.();
+  syncFullscreenViewport();
 }
 function setSoftFullscreen(active) {
   softFullscreen = active;
@@ -5105,6 +5068,7 @@ function setSoftFullscreen(active) {
   } else {
     document.removeEventListener('touchmove', lockFullscreenTouchScroll, { passive: false });
     syncFullscreenViewport();
+    window.scrollTo(0, fullscreenScrollY);
     requestAnimationFrame(() => window.scrollTo(0, fullscreenScrollY));
   }
   syncFullscreenControls();

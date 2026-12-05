@@ -1646,9 +1646,11 @@ svg {
   position: fixed;
   z-index: 9999;
   top: var(--rt-fs-top, 0px);
+  right: var(--rt-fs-right, 0px);
+  bottom: var(--rt-fs-bottom, 0px);
   left: var(--rt-fs-left, 0px);
-  width: var(--rt-fs-width, 100vw);
-  height: var(--rt-fs-height, 100dvh);
+  width: var(--rt-fs-width, auto);
+  height: var(--rt-fs-height, auto);
   min-height: 0;
   max-height: none;
   margin: 0;
@@ -1673,12 +1675,17 @@ svg {
   height: 100%;
   min-height: 0;
   max-height: none;
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  padding:
+    max(var(--rt-safe-top, 0px), env(safe-area-inset-top, 0px))
+    max(var(--rt-safe-right, 0px), env(safe-area-inset-right, 0px))
+    max(var(--rt-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))
+    max(var(--rt-safe-left, 0px), env(safe-area-inset-left, 0px));
   border: 0;
   border-radius: 0;
   background: #000;
 }
 
+.hub-shell .lp-player.lp-soft-fullscreen iframe,
 .lp-player.lp-soft-fullscreen iframe,
 .lp-player:fullscreen iframe,
 .lp-player:-webkit-full-screen iframe {
@@ -1715,8 +1722,22 @@ svg {
   place-items: center;
 }
 
-html.lp-fullscreen-lock,
+html.lp-fullscreen-lock {
+  height: 100% !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+  background: #000 !important;
+  background-image: none !important;
+  color-scheme: dark;
+}
+
 body.lp-fullscreen-lock {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
   overflow: hidden !important;
   overscroll-behavior: none !important;
   touch-action: none !important;
