@@ -535,7 +535,7 @@
         location: 'left',
         left: '50%',
         top: '50%',
-        color: '#f0b44c',
+        color: '#215ee8',
         joystickInput: analog,
         inputValues: analog ? [16, 17, 18, 19] : [4, 5, 6, 7]
       });
@@ -547,7 +547,7 @@
         location: 'left',
         left: '50%',
         top: '50%',
-        color: '#f0b44c',
+        color: '#215ee8',
         joystickInput: analog,
         inputValues: analog ? [16, 17, 18, 19] : [4, 5, 6, 7]
       });

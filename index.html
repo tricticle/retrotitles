@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <title>retrotitles — Local GameHub</title>
 <meta name="description" content="Local GameHub launcher for retro consoles, arcade, DOS, Flash, Python, RPG Maker, Godot, Unity, and browser games with WebGL2 upscaling and Auto-HDR.">
-<meta name="theme-color" content="#13161c">
+<meta name="theme-color" content="#f7f9fd">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="favicon.svg">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" crossorigin="anonymous">
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" crossorigin="anonymous">
 <link rel="stylesheet" href="launcher.css">
 <script src="upscaler.js" defer></script>
 <script src="setup-manager.js" defer></script>
@@ -116,7 +116,7 @@
    <span class="hub-brand-mark"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
    <div class="hub-brand-text">
     <span class="hub-brand-name">retrotitles</span>
-    <span class="hub-brand-sub">LOCAL GAMEHUB</span>
+    <span class="hub-brand-sub">Local GameHub</span>
    </div>
   </div>
 
@@ -175,7 +175,7 @@
   <section id="console-panel" class="lp-console-panel" role="region" aria-labelledby="console-title" hidden>
    <div class="lp-console-heading">
     <div>
-     <p class="lp-console-eyebrow">DIAGNOSTICS</p>
+     <p class="lp-console-eyebrow">Diagnostics</p>
      <h2 id="console-title">Runtime Console</h2>
      <p>Page, runtime, and player logs remain local on your device.</p>
     </div>
@@ -211,7 +211,7 @@
       <img id="spotlight-bg" class="hub-spotlight-bg" src="src/assets/images/gamehub_hero_console_1795946685963.jpg" alt="" referrerpolicy="no-referrer">
       <div class="hub-spotlight-scrim"></div>
       <div class="hub-spotlight-body">
-       <p id="spotlight-eyebrow" class="hub-eyebrow">LOCAL CONSOLE HUB</p>
+       <p id="spotlight-eyebrow" class="hub-eyebrow">Local Console Hub</p>
        <h1 id="spotlight-title" class="hub-spotlight-title">Your local library, <em>upscaled.</em></h1>
        <p id="spotlight-meta" class="hub-spotlight-meta">40+ retro systems · WebGL2 CAS &amp; Edge-XBR · Auto-HDR tone mapping · Offline streaming</p>
        <div class="hub-spotlight-actions">
@@ -236,7 +236,7 @@
     <section class="lp-library lp-game-library" aria-labelledby="library-title">
      <div class="lp-library-heading">
       <div>
-       <p class="lp-aside-label">YOUR COLLECTION</p>
+       <p class="lp-aside-label">Your Collection</p>
        <h2 id="library-title">Game Library <span id="library-count" class="lp-library-count">Loading…</span></h2>
       </div>
       <button id="library-add-files" class="lp-button lp-add-button" type="button" aria-label="Add files"><svg data-lucide="plus" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add games</span></button>
@@ -299,7 +299,7 @@
     <div id="play-loading" class="lp-play-empty" hidden aria-live="polite" aria-busy="true">
      <div class="hub-play-loading-card">
       <span class="hub-play-loading-icon"><svg data-lucide="disc" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
-      <p class="lp-eyebrow">LAUNCHING TITLE</p>
+       <p class="lp-eyebrow">Launching Title</p>
       <h2 id="play-loading-title">Preparing game…</h2>
       <p id="play-loading-meta" class="hub-play-loading-meta">Reading local storage</p>
       <div class="hub-play-loading-bar-wrap">
@@ -318,7 +318,7 @@
       <div class="lp-current-title">
        <span class="lp-title-stamp"><svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
        <div class="lp-title-meta">
-        <span class="lp-eyebrow">ACTIVE SESSION</span>
+        <span class="lp-eyebrow">Active Session</span>
         <h2 id="title-name" class="lp-loaded-title">Local title</h2>
        </div>
       </div>
@@ -490,12 +490,12 @@
    <!-- PANEL: FILES -->
    <section id="panel-files" class="lp-tabpanel" role="tabpanel" aria-labelledby="tab-files" tabindex="0" hidden>
     <div class="lp-library-heading lp-panel-heading">
-     <div><p class="lp-aside-label">UNIFIED STORAGE</p><h1>Files &amp; Folders</h1></div>
+     <div><p class="lp-aside-label">Unified Storage</p><h1>Files &amp; Folders</h1></div>
     </div>
     <p class="lp-panel-intro">Browse games linked directly from your disk folders or stored offline in IndexedDB. Drop files onto any folder below to organize them.</p>
     <section id="file-manager" class="lp-library lp-file-manager" aria-labelledby="file-manager-title" hidden>
      <div class="lp-library-heading">
-      <div><p class="lp-aside-label">LOCAL VAULT</p><h2 id="file-manager-title">File explorer</h2></div>
+      <div><p class="lp-aside-label">Local Vault</p><h2 id="file-manager-title">File explorer</h2></div>
       <div class="lp-file-actions">
        <button id="library-add" class="lp-button" type="button" hidden>Link file</button>
        <button id="file-import-button" class="lp-button" type="button"><svg data-lucide="file-plus-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Add files</span></button>
@@ -525,7 +525,7 @@
    <!-- PANEL: CONTROLS STUDIO -->
    <section id="panel-controls" class="lp-tabpanel lp-controls-panel" role="tabpanel" aria-labelledby="tab-controls" tabindex="0" hidden>
     <div class="lp-library-heading lp-panel-heading">
-     <div><p class="lp-aside-label">INPUT STUDIO</p><h1>Controls, Joystick &amp; Key Mapper</h1></div>
+     <div><p class="lp-aside-label">Input Studio</p><h1>Controls, Joystick &amp; Key Mapper</h1></div>
      <div class="hub-controls-top-actions">
       <button id="controls-export-json" class="lp-button" type="button"><svg data-lucide="download" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Export Map</span></button>
       <button id="controls-import-json-btn" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Import Map</span></button>
@@ -707,7 +707,7 @@
    <!-- PANEL: AUTOMATIC SETUP & RUNTIMES -->
    <section id="panel-setup" class="lp-tabpanel lp-setup-panel" role="tabpanel" aria-labelledby="tab-setup" tabindex="0" hidden>
     <div class="lp-library-heading lp-panel-heading">
-     <div><p class="lp-aside-label">OFFLINE &amp; DEPENDENCY MANAGER</p><h1>Setup &amp; Runtimes</h1></div>
+     <div><p class="lp-aside-label">Offline &amp; Dependency Manager</p><h1>Setup &amp; Runtimes</h1></div>
      <button id="setup-rescan" class="lp-button" type="button"><svg data-lucide="refresh-cw" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Scan Environment</span></button>
     </div>
     <p class="lp-panel-intro">Automatically verify local cores, pre-cache EmulatorJS / Ruffle / Pyodide / Live2D for 100% offline play, and manage persistent system BIOS files.</p>
@@ -760,7 +760,7 @@
   </main>
 
   <footer class="lp-bottom">
-   <span>RETROTITLES GAMEHUB <span aria-hidden="true">·</span> LOCAL HARDWARE COMPOSITOR</span>
+   <span>RetroTitles GameHub <span aria-hidden="true">·</span> Local Hardware Compositor</span>
    <span class="lp-bottom-right"><svg data-lucide="shield-check" viewBox="0 0 24 24" aria-hidden="true"></svg>Your files stay on this device</span>
   </footer>
  </div>
@@ -842,7 +842,7 @@
 <dialog id="setup-picker-dialog" class="lp-settings-dialog hub-compact-dialog" aria-labelledby="setup-picker-title">
  <div class="lp-settings-sheet">
   <header class="lp-settings-heading">
-   <div><p class="lp-aside-label">AUTO-SETUP</p><h1 id="setup-picker-title">Select System</h1></div>
+   <div><p class="lp-aside-label">Auto-Setup</p><h1 id="setup-picker-title">Select System</h1></div>
    <button id="setup-picker-close" class="lp-settings-close" type="button" aria-label="Cancel selection">×</button>
   </header>
   <div class="lp-settings-content">
@@ -863,7 +863,7 @@
 <dialog id="bios-prompt-dialog" class="lp-settings-dialog hub-compact-dialog" aria-labelledby="bios-prompt-title">
  <div class="lp-settings-sheet">
   <header class="lp-settings-heading">
-   <div><p class="lp-aside-label">FIRMWARE REQUIRED</p><h1 id="bios-prompt-title">BIOS Required</h1></div>
+   <div><p class="lp-aside-label">Firmware Required</p><h1 id="bios-prompt-title">BIOS Required</h1></div>
    <button id="bios-prompt-close" class="lp-settings-close" type="button" aria-label="Close">×</button>
   </header>
   <div class="lp-settings-content">
