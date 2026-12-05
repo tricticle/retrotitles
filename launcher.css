@@ -3059,7 +3059,7 @@ body.lp-fullscreen-lock .lp-bottom {
   color: var(--accent-green);
 }
 
-/* ==================== RESPONSIVE (MOBILE iOS LIQUID GLASS DOCK) ==================== */
+/* ==================== RESPONSIVE (MOBILE-FIRST iOS LIQUID GLASS DOCK & CLEAN ALIGNMENT) ==================== */
 @media (max-width: 960px) {
   .hub-hero-grid {
     grid-template-columns: 1fr;
@@ -3068,8 +3068,8 @@ body.lp-fullscreen-lock .lp-bottom {
 
 @media (max-width: 760px) {
   .hub-shell {
-    grid-template-columns: 1fr;
-    padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   }
 
   .hub-rail {
@@ -3080,13 +3080,32 @@ body.lp-fullscreen-lock .lp-bottom {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
     border-left: 0;
     border-right: 0;
     border-top: 0;
     border-bottom: 1px solid var(--color-rule);
     background: var(--glass-surface-chrome);
     box-shadow: none;
+  }
+
+  .hub-brand {
+    padding: 0;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .hub-brand-text {
+    min-width: 0;
+  }
+
+  .hub-brand-name {
+    font-size: 16px;
+  }
+
+  .hub-brand-sub {
+    font-size: 11px;
   }
 
   /* iOS 26 Floating Liquid Glass Capsule Tab Bar */
@@ -3097,13 +3116,13 @@ body.lp-fullscreen-lock .lp-bottom {
     right: max(12px, env(safe-area-inset-right, 0px));
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
-    padding: 5px 6px;
+    gap: 3px;
+    padding: 5px;
     border-radius: var(--radius-pill);
-    background: rgba(255, 255, 255, 0.76);
+    background: rgba(255, 255, 255, 0.80);
     backdrop-filter: blur(28px) saturate(210%);
     -webkit-backdrop-filter: blur(28px) saturate(210%);
-    border: 1px solid rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.90);
     box-shadow:
       0 14px 36px -6px rgba(21, 26, 40, 0.22),
       0 2px 8px rgba(33, 94, 232, 0.08),
@@ -3113,12 +3132,23 @@ body.lp-fullscreen-lock .lp-bottom {
   .hub-nav-item {
     flex-direction: column;
     justify-content: center;
-    gap: 2px;
-    min-height: 50px;
+    gap: 3px;
+    min-height: 48px;
     padding: 4px 2px;
-    font-size: 10.5px;
+    font-size: 10px;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
     text-align: center;
     border-radius: var(--radius-pill);
+    min-width: 0;
+  }
+
+  .hub-nav-item span {
+    display: block;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .hub-nav-item[aria-selected="true"] {
@@ -3134,6 +3164,7 @@ body.lp-fullscreen-lock .lp-bottom {
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: 0 0 auto;
   }
 
   .hub-env-summary,
@@ -3143,56 +3174,306 @@ body.lp-fullscreen-lock .lp-bottom {
 
   .hub-rail-actions {
     display: flex;
+    align-items: center;
     gap: 6px;
   }
 
   .hub-rail-btn {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 40px;
+    min-height: 40px;
     justify-content: center;
     padding: 0 10px;
+    position: relative;
   }
 
   .hub-rail-btn span:not(.lp-console-badge) {
     display: none;
   }
 
+  .lp-console-badge {
+    margin-left: 2px;
+  }
+
+  /* Desktop Quickbar hidden on mobile to avoid duplicate search/upload clutter */
   .hub-topbar {
-    position: static;
-    margin: 12px 14px 0;
-    padding: 6px 10px;
-    height: auto;
-    border-radius: var(--radius-lg);
+    display: none;
+  }
+
+  .lp-soft-fullscreen .lp-perf-hud {
+    max-width: calc(100% - 128px - max(var(--rt-safe-left, 0px), env(safe-area-inset-left, 0px)) - max(var(--rt-safe-right, 0px), env(safe-area-inset-right, 0px)));
+  }
+
+  .lp-soft-fullscreen .lp-perf-pill {
+    max-width: 100%;
     flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .hub-topbar-search {
-    max-width: none;
-    flex: 1 1 100%;
-  }
-
-  .hub-topbar-actions {
-    width: 100%;
-    justify-content: flex-end;
+    justify-content: center;
   }
 
   .hub-main {
-    padding: 16px 14px 24px;
+    padding: 16px 16px 24px;
+    min-width: 0;
+  }
+
+  .lp-tabpanel {
+    min-width: 0;
   }
 
   .lp-message {
-    margin: 12px 14px 0;
-  }
-
-  .lp-bottom {
+    margin: 12px 16px 0;
     padding: 12px 14px;
   }
 
+  .lp-bottom {
+    padding: 14px 16px;
+    gap: 6px 12px;
+    font-size: 11.5px;
+  }
+
+  /* Hero & Dropzone Mobile Alignment */
+  .hub-hero-grid {
+    gap: 12px;
+  }
+
+  .hub-spotlight {
+    min-height: 192px;
+    padding: 20px 18px;
+    border-radius: var(--radius-lg);
+  }
+
+  .hub-spotlight-title {
+    font-size: clamp(23px, 6.2vw, 29px);
+    text-wrap: balance;
+  }
+
+  .hub-spotlight-meta {
+    margin: 8px 0 14px;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .hub-spotlight-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .hub-spotlight-actions .lp-primary,
+  .hub-spotlight-actions .lp-button {
+    min-height: 44px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .hub-spotlight-actions span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hub-dropzone {
+    padding: 16px;
+    border-radius: var(--radius-lg);
+  }
+
+  .hub-drop-icon {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 8px;
+  }
+
+  .lp-drop-title {
+    font-size: 15px;
+  }
+
+  .lp-drop-subtitle {
+    margin: 4px 0 12px;
+    max-width: none;
+    font-size: 12px;
+  }
+
+  .hub-drop-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .hub-drop-controls .lp-primary,
+  .hub-drop-controls .lp-button {
+    min-height: 44px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 10px;
+  }
+
+  .lp-zip-label {
+    min-height: 36px;
+    margin-top: 8px;
+  }
+
+  /* Library Heading, Tools, Filters & Cards */
+  .lp-library {
+    margin-top: 22px;
+  }
+
+  .lp-library-heading {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+  }
+
+  .lp-library-heading h1,
+  .lp-library-heading h2 {
+    font-size: 20px;
+  }
+
+  .lp-library-heading .lp-add-button {
+    min-height: 40px;
+  }
+
+  .lp-library-tools {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .hub-search-wrap {
+    grid-column: 1 / -1;
+    flex: none;
+  }
+
+  .hub-search-wrap input {
+    height: 44px;
+    font-size: 14px;
+  }
+
+  .lp-favorite-filter {
+    height: 44px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  #library-sort {
+    height: 44px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .lp-view-toggle {
+    height: 44px;
+    align-items: center;
+    padding: 3px;
+  }
+
+  .lp-view-toggle .lp-button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .lp-library-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .lp-chip-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding: 2px 0;
+  }
+
+  .lp-chip-group:empty {
+    display: none;
+  }
+
+  .lp-chip-group::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lp-filter-chip {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 36px;
+    padding: 0 12px;
+  }
+
+  .lp-game-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    gap: 14px;
+    margin-top: 14px;
+  }
+
+  .lp-game-card-main {
+    padding: 14px 14px 6px;
+  }
+
+  .lp-game-card-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px 14px 14px;
+  }
+
+  .lp-game-card-actions .lp-button {
+    min-height: 42px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .lp-game-card-actions .lp-button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .lp-game-grid[data-view="list"] .lp-game-card {
+    display: grid;
+    grid-template-columns: 68px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px 12px;
+    padding: 12px;
+  }
+
+  .lp-game-grid[data-view="list"] .lp-game-cover {
+    width: 68px;
+    height: 46px;
+  }
+
+  .lp-game-grid[data-view="list"] .lp-game-card-actions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 0;
+  }
+
+  .lp-compatibility-card {
+    margin-top: 20px;
+    padding: 14px 16px;
+  }
+
+  .lp-compatibility-card summary {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 13.5px;
+  }
+
+  /* Play Stage Mobile Alignment */
   .lp-player:not(.lp-soft-fullscreen):not(:fullscreen):not(:-webkit-full-screen),
   .lp-player:not(.lp-soft-fullscreen):not(:fullscreen):not(:-webkit-full-screen) iframe {
-    min-height: 300px;
-    height: min(58dvh, 500px);
+    min-height: 280px;
+    height: min(56dvh, 460px);
   }
 
   .lp-fullscreen-exit {
@@ -3200,9 +3481,127 @@ body.lp-fullscreen-lock .lp-bottom {
     height: 44px;
   }
 
+  .lp-loaded-heading {
+    gap: 10px;
+    align-items: flex-start;
+  }
+
+  .lp-current-title {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .lp-loaded-title {
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+
+  .hub-stage-telemetry {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .lp-loaded-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
   .lp-loaded-actions .lp-button {
+    min-height: 42px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .lp-loaded-actions .lp-button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hub-upscaler-drawer {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .hub-upscaler-presets {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .hub-preset-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .hub-preset-group .lp-filter-chip {
+    width: 100%;
+    min-width: 0;
     min-height: 40px;
-    flex: 1 1 auto;
+    padding: 0 8px;
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hub-upscaler-sysbar {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .hub-upscaler-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .hub-ctrl-field select {
+    height: 42px;
+    width: 100%;
+  }
+
+  .lp-save-manager {
+    padding: 16px;
+  }
+
+  .lp-save-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .lp-save-actions .lp-button {
+    min-height: 42px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .lp-save-actions .lp-button:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* Controls & Setup Mobile Alignment */
+  .lp-panel-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .hub-controls-top-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .hub-controls-top-actions .lp-button {
+    min-height: 42px;
+    width: 100%;
+    min-width: 0;
   }
 
   .hub-controls-grid {
@@ -3212,15 +3611,31 @@ body.lp-fullscreen-lock .lp-bottom {
 
   .hub-movement-options {
     grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .lp-settings-group {
     padding: 16px;
+    border-radius: var(--radius-lg);
+    min-width: 0;
+  }
+
+  .hub-card-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .hub-card-head .lp-primary,
+  .hub-card-head .lp-button {
+    min-height: 42px;
+    width: 100%;
   }
 
   .hub-movement-head {
     flex-direction: column;
     align-items: stretch;
+    gap: 10px;
   }
 
   .hub-seg-group {
@@ -3254,6 +3669,7 @@ body.lp-fullscreen-lock .lp-bottom {
     display: grid;
     gap: 4px;
     width: 100%;
+    min-width: 0;
   }
 
   .hub-mapper-scopes select,
@@ -3261,6 +3677,7 @@ body.lp-fullscreen-lock .lp-bottom {
   #controls-reset {
     min-height: 42px;
     width: 100%;
+    min-width: 0;
   }
 
   .lp-profile-controls {
@@ -3298,9 +3715,13 @@ body.lp-fullscreen-lock .lp-bottom {
 
   .lp-mapping-row {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     padding: 10px;
+  }
+
+  .hub-map-label {
+    min-width: 0;
   }
 
   .hub-mapping-inputs {
@@ -3346,7 +3767,7 @@ body.lp-fullscreen-lock .lp-bottom {
     justify-content: center;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 10px;
+    padding: 12px;
   }
 
   .lp-touch-preview span {
@@ -3361,19 +3782,124 @@ body.lp-fullscreen-lock .lp-bottom {
     font-size: 16px;
   }
 
-  .lp-file-row {
-    flex-wrap: wrap;
+  /* Setup & Runtimes Mobile Grid */
+  .hub-setup-env-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .hub-env-card {
+    padding: 12px;
+    min-width: 0;
+  }
+
+  .hub-env-card strong {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .hub-pack-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .hub-pack-row .lp-button {
+    min-height: 42px;
+    width: 100%;
+  }
+
+  .hub-bios-uploader {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .hub-bios-uploader input[type="file"] {
+    width: 100%;
+    max-width: 100%;
+    min-height: 42px;
+  }
+
+  /* Files Panel Mobile Alignment */
+  .lp-file-manager {
+    padding: 16px;
+    border-radius: var(--radius-lg);
+  }
+
+  .lp-file-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
     gap: 8px;
   }
 
-  .lp-file-tags {
+  .lp-file-actions .lp-button {
+    min-height: 42px;
     width: 100%;
-    padding-left: 25px;
+    min-width: 0;
+    padding: 0 10px;
+  }
+
+  #file-delete-selected {
+    grid-column: 1 / -1;
+  }
+
+  .lp-file-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .lp-file-filters input {
+    grid-column: 1 / -1;
+    height: 44px;
+    font-size: 14px;
+  }
+
+  .lp-file-filters select {
+    height: 42px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .lp-file-filters select:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .lp-file-row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+    gap: 6px 10px;
+    padding: 12px 4px;
+  }
+
+  .lp-file-row .lp-file-selection {
+    margin-top: 3px;
+  }
+
+  .lp-file-tags {
+    grid-column: 2;
+    width: 100%;
+    padding-left: 0;
+    flex-wrap: wrap;
+    gap: 4px 10px;
   }
 
   .lp-library-actions {
+    grid-column: 2;
     width: 100%;
-    padding-left: 25px;
+    padding-left: 0;
+    gap: 6px;
+  }
+
+  .lp-library-actions .lp-button {
+    min-height: 38px;
+    padding: 0 12px;
+    flex: 1 1 auto;
   }
 
   .lp-folder-item {
@@ -3381,7 +3907,130 @@ body.lp-fullscreen-lock .lp-bottom {
   }
 
   .lp-folder-actions {
-    margin: 2px 0 8px 34px;
+    margin: 4px 0 8px;
+    padding-left: 34px;
+    flex-wrap: wrap;
+  }
+
+  .lp-folder-play,
+  .lp-folder-remove {
+    min-height: 38px;
+    flex: 1 1 110px;
+  }
+
+  .lp-path-children {
+    margin: 0 0 0 8px;
+    padding-left: 10px;
+  }
+
+  .lp-file-settings {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .lp-file-settings .lp-button {
+    min-height: 42px;
+    width: 100%;
+  }
+
+  .lp-library-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .lp-library-row .lp-button {
+    min-height: 38px;
+  }
+
+  /* Dialogs & Console Mobile Alignment */
+  .lp-settings-dialog,
+  .hub-compact-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    border-radius: var(--radius-xl);
+  }
+
+  .lp-settings-heading {
+    padding: 14px 16px;
+  }
+
+  .lp-settings-close {
+    width: 40px;
+    height: 40px;
+  }
+
+  .lp-settings-content {
+    padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .lp-setting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-height: 0;
+    padding: 4px 0;
+  }
+
+  .lp-setting-row select,
+  .lp-setting-row input[type="text"],
+  .lp-setting-row input[type="file"],
+  .lp-setting-row input[type="range"] {
+    width: 100%;
+    max-width: 100%;
+    min-height: 42px;
+  }
+
+  .lp-backup-actions,
+  .lp-game-settings-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .lp-backup-actions .lp-button,
+  .lp-backup-actions .lp-primary,
+  .lp-game-settings-actions .lp-button {
+    min-height: 42px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .lp-console-panel {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: calc(100dvh - 98px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    padding: 16px;
+    border-radius: var(--radius-xl);
+  }
+
+  .lp-console-close {
+    width: 40px;
+    height: 40px;
+  }
+
+  .lp-console-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .lp-console-action {
+    min-height: 38px;
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 400px) {
+  .hub-brand-sub {
+    display: none;
+  }
+
+  .hub-setup-env-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

@@ -4981,7 +4981,6 @@ const hasNativeFullscreen = () => Boolean(document.fullscreenElement || document
 const isStandaloneMode = () => Boolean(
   window.navigator?.standalone
   || window.matchMedia?.('(display-mode: standalone)')?.matches
-  || window.matchMedia?.('(display-mode: fullscreen)')?.matches
 );
 function syncThemeColorMeta(active) {
   const meta = document.getElementById('rt-theme-color') || document.querySelector('meta[name="theme-color"]');
