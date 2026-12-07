@@ -59,16 +59,6 @@
         'runtime/emulatorjs/data/cores/puae-wasm.data',
         'runtime/emulatorjs/data/cores/vice_x64sc-wasm.data'
       ]
-    },
-    pcx86: {
-      label: 'x86 PC Boot Runtime (v86 · DOS / Windows 9x / Linux ISOs)',
-      files: [
-        'runtime/v86/libv86.js',
-        'runtime/v86/v86.wasm',
-        'runtime/v86/v86-fallback.wasm',
-        'runtime/v86/seabios.bin',
-        'runtime/v86/vgabios.bin'
-      ]
     }
   };
 
@@ -170,8 +160,7 @@
       fetch('runtime/pyodide/pyodide.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
       fetch('jszip.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
       fetch('runtime/live2d/live2dcubismcore.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
-      fetch('runtime/live2d/live2d.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false),
-      fetch('runtime/v86/libv86.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false)
+      fetch('runtime/live2d/live2d.min.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false)
     ]);
 
     let cachedCount = 0;
@@ -197,7 +186,6 @@
       localPyodide: probes[2],
       localJSZip: probes[3],
       localLive2D: Boolean(probes[4] && probes[5]),
-      localV86: Boolean(probes[6]),
       cachedRuntimeCount: cachedCount,
       biosCount: biosList.length,
       biosList

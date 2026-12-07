@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v27';
+const SHELL_CACHE = 'retrotitles-shell-v24';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -11,7 +11,6 @@ const SHELL_FILES = [
   './controls-manager.js',
   './backup-manager.js',
   './compatibility.js',
-  './desktop-runner.js',
   './save-manager.js',
   './file-manager.js',
   './launcher.js',
@@ -23,17 +22,13 @@ const SHELL_FILES = [
 
 let lastActiveStreamId = '';
 
-const streamHeaders = (contentType, isNavigate = false) => {
-  const headers = new Headers({
-    'Content-Type': contentType,
-    'Accept-Ranges': 'bytes',
-    'Cache-Control': 'no-store',
-    'Cross-Origin-Embedder-Policy': 'require-corp',
-    'Cross-Origin-Resource-Policy': 'same-origin'
-  });
-  if (isNavigate) headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-  return headers;
-};
+const streamHeaders = contentType => new Headers({
+  'Content-Type': contentType,
+  'Accept-Ranges': 'bytes',
+  'Cache-Control': 'no-store',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+  'Cross-Origin-Resource-Policy': 'same-origin'
+});
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -132,7 +127,7 @@ async function handleGameFile(request, streamId, path) {
     if (!file || !payload) {
       return new Response('Not found: ' + path, { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
     }
-    const headers = streamHeaders(file.type || 'application/octet-stream', isNavigate);
+    const headers = streamHeaders(file.type || 'application/octet-stream');
     if (file.encoding) {
       headers.set('Content-Encoding', file.encoding);
       return new Response(payload.body, { status: 200, headers });

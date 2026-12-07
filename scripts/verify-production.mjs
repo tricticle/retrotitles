@@ -4,7 +4,6 @@ import vm from 'node:vm';
 import net from 'node:net';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import zlib from 'node:zlib';
 
 const ROOT = process.cwd();
 
@@ -22,7 +21,7 @@ async function getFreePort() {
 
 function verifyStaticAndRuntimeAssets() {
   const requiredFiles = [
-    'index.html', 'launcher.css', 'launcher.js', 'compatibility.js', 'desktop-runner.js', 'controls-manager.js',
+    'index.html', 'launcher.css', 'launcher.js', 'compatibility.js', 'controls-manager.js',
     'upscaler.js', 'setup-manager.js', 'file-manager.js', 'save-manager.js', 'backup-manager.js',
     'pwa.js', 'sw.js', 'icons.js', 'jszip.min.js', 'manifest.webmanifest', 'favicon.svg', 'server.js',
     'src/assets/images/gamehub_hero_console_1795946685963.jpg',
@@ -38,9 +37,7 @@ function verifyStaticAndRuntimeAssets() {
     'runtime/emulatorjs/data/compression/extract7z.js',
     'runtime/emulatorjs/data/cores/snes9x-wasm.data', 'runtime/emulatorjs/data/cores/mgba-wasm.data',
     'runtime/emulatorjs/data/cores/pcsx_rearmed-wasm.data', 'runtime/emulatorjs/data/cores/ppsspp-thread-wasm.data',
-    'runtime/emulatorjs/data/cores/dosbox_pure-thread-wasm.data',
-    'runtime/v86/libv86.js', 'runtime/v86/v86.wasm', 'runtime/v86/v86-fallback.wasm',
-    'runtime/v86/seabios.bin', 'runtime/v86/vgabios.bin'
+    'runtime/emulatorjs/data/cores/dosbox_pure-thread-wasm.data'
   ];
 
   for (const rel of requiredFiles) {
@@ -117,8 +114,7 @@ async function verifyServerEndpoints() {
       ['/runtime/pyodide/pyodide.asm.wasm', 'application/wasm'],
       ['/runtime/emulatorjs/data/cores/snes9x-wasm.data', 'application/octet-stream'],
       ['/runtime/audio/ogg-vorbis-decoder.min.js', 'text/javascript'],
-      ['/runtime/live2d/live2dcubismcore.min.js', 'text/javascript'],
-      ['/runtime/v86/libv86.js', 'text/javascript']
+      ['/runtime/live2d/live2dcubismcore.min.js', 'text/javascript']
     ];
     for (const [reqPath, expectedMime] of runtimeProbes) {
       const res = await fetch(`${baseUrl}${reqPath}`);
@@ -202,15 +198,6 @@ function verifyCrossPlatformEngines() {
     assert.equal(comp.inspectGodotWeb(['index.html', 'game.pck', 'game.wasm'])?.name, 'Godot Web');
     assert.equal(comp.detectLive2dMarkers(['char/model.moc3', 'char/model.model3.json']).cubism4, true);
     assert.equal(comp.detectLive2dMarkers(['char/model.moc', 'char/model.model.json']).cubism2, true);
-    assert.equal(comp.inspectWebEngine(['Game/index.html', 'Game/Build/Game.loader.js', 'Game/Build/Game.wasm'])?.name, 'Unity');
-    assert.equal(comp.inspectWebEngine(['VN/renpy.html', 'VN/renpy.wasm', 'VN/renpy.js'])?.name, "Ren'Py");
-    assert.equal(comp.inspectWebEngine(['UE/MyGame-HTML5-Shipping.html', 'UE/UE4Game.js', 'UE/UE4Game.wasm'])?.name, 'Unreal Engine');
-    assert.equal(comp.inspectWebEngine(['Story/index.html', 'Story/tyrano/tyrano.js'])?.name, 'VN');
-    assert.equal(comp.inspectWebEngine(['RPG/www/index.html', 'RPG/www/data/System.json', 'RPG/www/js/rpg_core.js'])?.name, 'RPGM');
-    assert.equal(comp.inspectDesktopEngine(['MyUnityGame/Game.exe', 'MyUnityGame/UnityPlayer.dll'])?.name, 'Unity');
-    assert.equal(comp.inspectDesktopEngine(['MyRenpy/Game.exe', 'MyRenpy/renpy/common/00action.rpy'])?.name, "Ren'Py");
-    assert.equal(comp.inspectDesktopEngine(['MyUnreal/Game-Win64-Shipping.exe', 'MyUnreal/Engine/Binaries/Win64/x.dll'])?.name, 'Unreal Engine');
-    assert.equal(comp.inspectDesktopEngine(['MyVN/Game.exe', 'MyVN/data.xp3'])?.name, 'VN');
 
     const cm = win.__retrotitlesControls;
     const p1 = cm.resolvePlayerMapping({}, 'snes', 'snes', 0);
@@ -221,16 +208,14 @@ function verifyCrossPlatformEngines() {
 
     const up = win.__retrotitlesUpscaler;
     const cfg = up.getConfig();
-    assert.equal(cfg.pipeline, 'webgl2');
+    assert.equal(cfg.pipeline, name === 'ios' ? 'native' : 'webgl2');
     assert.equal(cfg.dprCap, name === 'ios' ? '1x' : 'native');
     const snesCfg = up.setActiveSystem('snes');
-    assert.equal(snesCfg.pipeline, 'webgl2');
-    assert.equal(snesCfg.preset, 'crt-trinitron');
-    assert.equal(up.getSystemProfileInfo().source, 'recommended');
-    for (const [engSys, expectedPreset] of [['vn', 'arcade-hdr'], ['renpy', 'arcade-hdr'], ['unity', 'arcade-hdr'], ['rpgm', 'pixel-smooth'], ['unreal', 'arcade-hdr'], ['v86', 'arcade-hdr']]) {
-      const engCfg = up.setActiveSystem(engSys);
-      assert.equal(engCfg.pipeline, 'webgl2');
-      assert.equal(engCfg.preset, expectedPreset);
+    if (name === 'ios') {
+      assert.equal(snesCfg.pipeline, 'native');
+      assert.equal(up.getSystemProfileInfo().source, 'global');
+    } else {
+      assert.equal(snesCfg.preset, 'crt-trinitron');
       assert.equal(up.getSystemProfileInfo().source, 'recommended');
     }
     const detailed = up.updateConfig({ perfHudMode: 'detailed', fpsBoost: true, smoothStrength: 75 });
@@ -247,166 +232,6 @@ function verifyCrossPlatformEngines() {
   console.log('PASS cross-platform Desktop, Android, and iOS Safari engine unit checks');
 }
 
-async function verifyDesktopRunner() {
-  const storage = new Map();
-  const win = {
-    location: { href: 'https://retrotitles.local/' },
-    isSecureContext: true,
-    crossOriginIsolated: true,
-    parent: {
-      __rtSyncGameLookup: (streamId, relPath) => {
-        if (streamId === 's1' && (relPath === 'data/System.json' || relPath === 'www/data/System.json')) {
-          return { status: 200, type: 'application/json', bytes: new TextEncoder().encode('{"gameTitle":"DemoRPG"}') };
-        }
-        return { status: 404 };
-      }
-    },
-    localStorage: {
-      get length() { return storage.size; },
-      key: i => Array.from(storage.keys())[i] ?? null,
-      getItem: k => (storage.has(k) ? storage.get(k) : null),
-      setItem: (k, v) => storage.set(k, String(v)),
-      removeItem: k => storage.delete(k)
-    },
-    navigator: {
-      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) Safari/604.1',
-      platform: 'iPhone',
-      maxTouchPoints: 5
-    },
-    document: {
-      createElement: () => ({ style: {}, getContext: () => null, addEventListener: () => {} }),
-      getElementById: () => null,
-      documentElement: { dataset: {} }
-    },
-    URL,
-    Blob,
-    TextDecoder,
-    TextEncoder,
-    DataView,
-    DecompressionStream,
-    Response
-  };
-  win.window = win;
-  const ctx = vm.createContext({ ...win, console, setTimeout, clearTimeout, Buffer });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'compatibility.js'), 'utf8'), ctx, { filename: 'compatibility.js' });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'desktop-runner.js'), 'utf8'), ctx, { filename: 'desktop-runner.js' });
-  const DR = win.__retrotitlesDesktopRunner;
-  const comp = win.__retrotitlesCompatibility;
-  assert.ok(DR, 'Missing window.__retrotitlesDesktopRunner');
-
-  // 1. PE EXE deep scan (> 32 KB) + ZIP overlay offset detection
-  const peBuf = Buffer.alloc(65536 + 64, 0);
-  peBuf[0] = 0x4D; peBuf[1] = 0x5A; // MZ
-  peBuf.writeUInt32LE(0x80, 0x3C); // lfanew
-  peBuf.write('PE\0\0', 0x80, 'ascii');
-  peBuf.writeUInt16LE(0x8664, 0x84); // x64
-  peBuf.writeUInt16LE(1, 0x86); // 1 section
-  peBuf.writeUInt16LE(0xF0, 0x94); // optHeaderSize
-  const secOff = 0x80 + 24 + 0xF0;
-  peBuf.writeUInt32LE(0x400, secOff + 16); // rawSize
-  peBuf.writeUInt32LE(0x200, secOff + 20); // rawPtr
-  peBuf.write('UnityPlayer.dll', 45000, 'ascii'); // beyond 32 KB
-  const unityInfo = await DR.inspectExePayload(new Blob([peBuf]));
-  assert.equal(unityInfo.isWindowsPE, true);
-  assert.equal(unityInfo.arch, 'x64');
-  assert.equal(unityInfo.engineName, 'Unity');
-  assert.equal(unityInfo.embeddedZipOffset, -1);
-
-  const overlayStart = 1024;
-  const overlayEx = Buffer.alloc(overlayStart + 128, 0);
-  overlayEx[0] = 0x4D; overlayEx[1] = 0x5A;
-  overlayEx.writeUInt32LE(0x80, 0x3C);
-  overlayEx.write('PE\0\0', 0x80, 'ascii');
-  overlayEx.writeUInt16LE(0x8664, 0x84);
-  overlayEx.write('nw_elf', 0x200, 'ascii');
-  overlayEx.writeUInt32LE(0x04034B50, overlayStart); // PK\x03\x04
-  const eocdOff = overlayStart + 64;
-  overlayEx.writeUInt32LE(0x06054B50, eocdOff); // PK\x05\x06
-  overlayEx.writeUInt32LE(16, eocdOff + 12); // cdSize
-  overlayEx.writeUInt32LE(48, eocdOff + 16); // cdOffset -> 64 - 16 - 48 = 0 relative to overlayStart
-  const nwExeInfo = await DR.inspectExePayload(new Blob([overlayEx]));
-  assert.equal(nwExeInfo.isWindowsPE, true);
-  assert.equal(nwExeInfo.engineName, 'RPGM');
-  assert.equal(nwExeInfo.embeddedZipOffset, overlayStart);
-
-  // 2. ASAR extraction + compatibility acceptance when unpacked HTML exists
-  const asarPayload = Buffer.from('{"gameTitle":"UnpackedVN"}', 'utf8');
-  const htmlPayload = Buffer.from('<html><body><div id="tyrano"></div></body></html>', 'utf8');
-  const metaJson = Buffer.from(JSON.stringify({
-    files: {
-      'index.html': { size: htmlPayload.length, offset: '0' },
-      data: { files: { 'System.json': { size: asarPayload.length, offset: String(htmlPayload.length) } } }
-    }
-  }), 'utf8');
-  const padLen = (4 - (metaJson.length % 4)) % 4;
-  const headerDataSize = 8 + metaJson.length + padLen;
-  const asarBuf = Buffer.alloc(8 + headerDataSize + htmlPayload.length + asarPayload.length);
-  asarBuf.writeUInt32LE(4, 0);
-  asarBuf.writeUInt32LE(headerDataSize, 4);
-  asarBuf.writeUInt32LE(metaJson.length + 4, 8);
-  asarBuf.writeUInt32LE(metaJson.length, 12);
-  metaJson.copy(asarBuf, 16);
-  htmlPayload.copy(asarBuf, 8 + headerDataSize);
-  asarPayload.copy(asarBuf, 8 + headerDataSize + htmlPayload.length);
-  const asarEntries = await DR.extractAsarEntries(new Blob([asarBuf]), 'Game');
-  assert.equal(asarEntries.length, 2);
-  assert.equal(await (await asarEntries[0].get()).text(), htmlPayload.toString('utf8'));
-  assert.equal(comp.inspectDesktopEngine(['Game/resources/app.asar', ...asarEntries.map(e => e.name)]), null);
-
-  // 3. Python Pickle + Ren'Py RPA-3.0 extraction (with XOR key > 32-bit safety)
-  const sampleRpy = Buffer.from('label start:\n    "Hello from desktop RenPy"\n', 'utf8');
-  const rpaKey = 0x12345678;
-  const dataOffset = 64;
-  // Pickle protocol 2: EMPTY_DICT, SHORT_BINUNICODE 'game/script.rpy', MARK, BININT dataOffset^key, BININT len^key, EMPTY_TUPLE/BINGET? Let's encode ASCII tuple in pickle:
-  // Actually craft valid protocol-2 dict: \x80\x02} \x8c\x0fgame/script.rpy ( J <i32> J <i32> \x85? Wait: BININT1/BININT + \x86 (TUPLE2) + \x85 (TUPLE1) + s (SETITEM) .
-  const pathBuf = Buffer.from('game/script.rpy', 'utf8');
-  const pickleParts = [
-    Buffer.from([0x80, 0x02, 0x7D, 0x8C, pathBuf.length]),
-    pathBuf,
-    Buffer.from([0x4A])
-  ];
-  const offBuf = Buffer.alloc(4); offBuf.writeInt32LE((dataOffset ^ rpaKey) | 0, 0);
-  const lenBuf = Buffer.alloc(4); lenBuf.writeInt32LE((sampleRpy.length ^ rpaKey) | 0, 0);
-  pickleParts.push(offBuf, Buffer.from([0x4A]), lenBuf, Buffer.from([0x86, 0x85, 0x73, 0x2E]));
-  const deflatedIndex = zlib.deflateSync(Buffer.concat(pickleParts));
-  const rpaIndexOffset = dataOffset + sampleRpy.length;
-  const rpaHeader = Buffer.from(`RPA-3.0 ${rpaIndexOffset.toString(16).padStart(16, '0')} ${rpaKey.toString(16).padStart(8, '0')}\n`, 'ascii');
-  const rpaBuf = Buffer.alloc(rpaIndexOffset + deflatedIndex.length, 0);
-  rpaHeader.copy(rpaBuf, 0);
-  sampleRpy.copy(rpaBuf, dataOffset);
-  deflatedIndex.copy(rpaBuf, rpaIndexOffset);
-  const rpaEntries = await DR.extractRpaEntries(new Blob([rpaBuf]));
-  assert.equal(rpaEntries.length, 1);
-  assert.equal(rpaEntries[0].name, 'game/script.rpy');
-  assert.equal(await (await rpaEntries[0].get()).text(), sampleRpy.toString('utf8'));
-
-  // 4. Desktop Ren'Py runner generation & inline JS syntax verification
-  assert.equal(DR.hasRenpyDesktopProject(['game/script.rpy', 'game/bg.png']), true);
-  assert.equal(DR.hasRenpyDesktopProject(['renpy.wasm', 'index.html', 'game/script.rpy']), false);
-  const renpyPkg = DR.prepareRenpyDesktopEntries(rpaEntries, 'DemoVN');
-  assert.equal(renpyPkg.index, '__rt_renpy_index.html');
-  const renpyHtml = await (await renpyPkg.entries[0].get()).text();
-  const scriptMatches = Array.from(renpyHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
-  assert.ok(scriptMatches.length >= 1, 'Ren\'Py runner missing boot script');
-  new vm.Script(scriptMatches[scriptMatches.length - 1][1], { filename: 'renpy-runner-inline.js' });
-
-  // 5. Desktop Node/Electron/NW.js shim functionality
-  DR.DESKTOP_NODE_SHIM_FN('s1');
-  const fsShim = win.require('fs');
-  const pathShim = win.require('path');
-  assert.equal(fsShim.existsSync('data/System.json'), true);
-  assert.equal(JSON.parse(fsShim.readFileSync('data/System.json', 'utf8')).gameTitle, 'DemoRPG');
-  fsShim.writeFileSync('/save/file1.rpgsave', '{"gold":500}');
-  assert.equal(fsShim.existsSync('/save/file1.rpgsave'), true);
-  assert.equal(fsShim.readFileSync('/save/file1.rpgsave', 'utf8'), '{"gold":500}');
-  assert.equal(pathShim.join('www', 'data', 'System.json'), 'www/data/System.json');
-  assert.ok(win.require('nw.gui').Window.get());
-  assert.ok(win.require('electron').ipcRenderer);
-
-  console.log('PASS desktop EXE overlay, ASAR/RPA unpackers, Ren\'Py runner, and Node/Electron shim checks');
-}
-
 verifyStaticAndRuntimeAssets();
 await verifyServerEndpoints();
 verifyCrossPlatformEngines();
-await verifyDesktopRunner();

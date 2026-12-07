@@ -27,8 +27,7 @@
   const extOf=name=>String(name||'').split('.').pop().toLowerCase();
   const isArchive=name=>['zip','rar','7z'].includes(extOf(name));
   const HANDHELD_SYSTEMS=new Set(['gb','gba','nds','vb','lynx','ngp','ws','psp','segaGG']);
-  const ARCADE_SYSTEMS=new Set(['arcade','mame','browser','dos','v86','amiga','c64','c128','pet','plus4','vic20','81','fuse','cap32','crocods','psx','psp','segaSaturn','segaCD','3do']);
-  const ENGINE_LABELS={vn:'VN',renpy:"Ren'Py",unity:'Unity',rpgm:'RPGM',unreal:'Unreal Engine',godot:'Godot Web',v86:'x86 PC (v86)',browser:'Browser game'};
+  const ARCADE_SYSTEMS=new Set(['arcade','mame','browser','dos','amiga','c64','c128','pet','plus4','vic20','81','fuse','cap32','crocods','psx','psp','segaSaturn','segaCD','3do']);
   const fallbackCoverFor=record=>{
    const sys=record?.system||'';
    if(HANDHELD_SYSTEMS.has(sys))return 'src/assets/images/cover_handheld_pocket_1795946688256.jpg';
@@ -44,21 +43,11 @@
    fdi:'amiga',ipf:'amiga',hdf:'amiga',hdz:'amiga',lha:'amiga',uae:'amiga',d64:'c64',d71:'c64',d80:'c64',d81:'c64',
    d82:'c64',g64:'c64',g41:'c64',x64:'c64',nib:'c64',d2m:'c64',d4m:'c64',t64:'c64',tcrt:'c64',prg:'c64',p00:'c64',
    crt:'c64',cmd:'c64',vfl:'c64',vsf:'c64',sna:'cap32',cdt:'cap32',cpr:'cap32',voc:'cap32',kcr:'crocods',p:'81',
-   z80:'fuse',rzx:'fuse',scl:'fuse',trd:'fuse',wad:'prboom',iwad:'prboom',pwad:'prboom',cso:'psp',prx:'psp',elf:'psp',conf:'dos',
-   ima:'v86',vfd:'v86'
+   z80:'fuse',rzx:'fuse',scl:'fuse',trd:'fuse',wad:'prboom',iwad:'prboom',pwad:'prboom',cso:'psp',prx:'psp',elf:'psp',conf:'dos'
   };
   const librarySystemNames=new Map(Array.from($('core-select').options,option=>[option.value,option.textContent]));
   const systemFor=name=>systems[extOf(name)]||null;
-  const isTitleFile=record=>Boolean(record.system||systemFor(record.name)||isArchive(record.name)||['bin','cue','chd','iso','img','ima','vfd','tap','dsk','html','htm','js','py','swf','exe','com','bat'].includes(extOf(record.name)));
-  const formatPlaytime=ms=>{
-   const sec=Math.floor((Number(ms)||0)/1000);
-   if(sec<5)return '';
-   if(sec<60)return '< 1m played';
-   const mins=Math.floor(sec/60);
-   if(mins<60)return mins+'m played';
-   const hrs=Math.floor(mins/60),rem=mins%60;
-   return hrs+'h'+(rem?' '+rem+'m':'')+' played';
-  };
+  const isTitleFile=record=>Boolean(record.system||systemFor(record.name)||isArchive(record.name)||['bin','cue','chd','iso','tap','dsk','html','htm','js','py','swf','exe','com','bat'].includes(extOf(record.name)));
   const libraryKey=record=>{
    const key=normalizePath(record?.path).toLocaleLowerCase();
    return isSafeKey(key)?key:'';
@@ -475,13 +464,8 @@
     if(isDeletedKey(key)){changed=true;continue}
     nextGames[key]=details;
    }
-   const nextPlaytime={};
-   for(const [key,ms] of Object.entries(state.playtime||{})){
-    if(isDeletedKey(key)){changed=true;continue}
-    nextPlaytime[key]=ms;
-   }
    if(changed){
-    await writeLibraryState({favorites:nextFavorites,recent:nextRecent,playtime:nextPlaytime,games:nextGames});
+    await writeLibraryState({favorites:nextFavorites,recent:nextRecent,games:nextGames});
    }
   }
   async function removeFile(id){
@@ -534,18 +518,11 @@
   }
   async function readLibraryState(){
    const stored=await getMetadata('library-state');
-   if(!stored||typeof stored!=='object')return{favorites:[],recent:{},playtime:{},games:{}};
+   if(!stored||typeof stored!=='object')return{favorites:[],recent:{},games:{}};
    const cleanRecent={};
    if(stored.recent&&typeof stored.recent==='object'&&!Array.isArray(stored.recent)){
     for(const [k,v] of Object.entries(stored.recent)){
      if(isSafeKey(k))cleanRecent[k]=v;
-    }
-   }
-   const cleanPlaytime={};
-   if(stored.playtime&&typeof stored.playtime==='object'&&!Array.isArray(stored.playtime)){
-    for(const [k,v] of Object.entries(stored.playtime)){
-     const ms=Number(v);
-     if(isSafeKey(k)&&Number.isFinite(ms)&&ms>0)cleanPlaytime[k]=ms;
     }
    }
    const cleanGames={};
@@ -557,7 +534,6 @@
    return{
     favorites:Array.isArray(stored.favorites)?stored.favorites.filter(isSafeKey):[],
     recent:cleanRecent,
-    playtime:cleanPlaytime,
     games:cleanGames
    };
   }
@@ -576,14 +552,6 @@
    $('game-details-tags').value=(Array.isArray(game.tags)?game.tags:[]).join(', ');
    $('game-details-collections').value=(Array.isArray(game.collections)?game.collections:[]).join(', ');
    $('game-details-cover').value='';$('game-details-remove-cover').checked=false;$('game-details-status').textContent='';
-   const playtimeEl=$('game-details-playtime');
-   if(playtimeEl){
-    const key=libraryKey(record);
-    const ms=key?(cachedState?.playtime?.[key]||0):0;
-    const text=formatPlaytime(ms);
-    playtimeEl.textContent=text?'Total playtime: '+text.replace(/\s+played$/,''):'';
-    playtimeEl.hidden=!text;
-   }
    const preview=$('game-details-cover-preview');
    if(detailsPreviewUrl)URL.revokeObjectURL(detailsPreviewUrl);detailsPreviewUrl=null;
    if(game.coverBlob instanceof Blob&&game.coverBlob.type.startsWith('image/')){
@@ -599,20 +567,11 @@
    if(file&&(file.size>12*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type))){statusEl.textContent='Choose a PNG, JPEG, WebP, or GIF cover no larger than 12 MB.';return}
    try{
     const state=await readLibraryState(),previous=Object.prototype.hasOwnProperty.call(state.games,key)?state.games[key]:{},title=$('game-details-name').value.trim().slice(0,120);
-    const removeCover=$('game-details-remove-cover').checked;
     const game={title,tags:metadataTokens($('game-details-tags').value),collections:metadataTokens($('game-details-collections').value)};
-    if(removeCover){
-     game.coverBlob=null;
-     game.coverRemoved=true;
-    }else if(file){
-     game.coverBlob=file;
-     game.coverRemoved=false;
-    }else if(previous.coverBlob instanceof Blob){
-     game.coverBlob=previous.coverBlob;
-    }else if(previous.coverRemoved){
-     game.coverRemoved=true;
-    }
-    if(!game.title&&!game.tags.length&&!game.collections.length&&!game.coverBlob&&!game.coverRemoved)delete state.games[key];
+    if($('game-details-remove-cover').checked)game.coverBlob=null;
+    else if(file)game.coverBlob=file;
+    else if(previous.coverBlob instanceof Blob)game.coverBlob=previous.coverBlob;
+    if(!game.title&&!game.tags.length&&!game.collections.length&&!game.coverBlob)delete state.games[key];
     else state.games[key]=game;
     await writeLibraryState(state);$('game-details-dialog').close();await refresh({forceDb:false});msg('Saved details for '+(title||detailsRecord.name)+'.');
    }catch(error){statusEl.textContent='Could not save game details: '+error.message;window.__retrotitlesLog?.('error','Could not save game details: '+error.message,'library')}
@@ -622,35 +581,9 @@
    if(!key)return;
    const state=cachedState||await readLibraryState();
    state.recent[key]=Date.now();
-   if(!state.playtime||typeof state.playtime!=='object')state.playtime={};
    cachedState=state;
    writeLibraryState(state).catch(error=>window.__retrotitlesLog?.('warn','Could not save recent timestamp: '+error.message,'library'));
    refresh({forceDb:false}).catch(()=>{});
-  }
-  async function addPlaytime(record,deltaMs){
-   const key=libraryKey(record),add=Math.round(Number(deltaMs)||0);
-   if(!key||add<=0||!supported)return;
-   const state=cachedState||await readLibraryState();
-   if(!state.playtime||typeof state.playtime!=='object')state.playtime={};
-   state.playtime[key]=(Number(state.playtime[key])||0)+add;
-   state.recent[key]=Date.now();
-   cachedState=state;
-   await writeLibraryState(state).catch(error=>window.__retrotitlesLog?.('warn','Could not save playtime: '+error.message,'library'));
-   refresh({forceDb:false}).catch(()=>{});
-  }
-  async function saveAutoCover(record,blob){
-   const key=libraryKey(record);
-   if(!key||!(blob instanceof Blob)||blob.size<=0||blob.size>4*1024*1024||!blob.type.startsWith('image/')||!supported)return false;
-   const state=await readLibraryState();
-   const existing=Object.prototype.hasOwnProperty.call(state.games,key)?state.games[key]:null;
-   if(existing?.coverBlob instanceof Blob||existing?.coverRemoved)return false;
-   const next=existing?{...existing}:{title:'',tags:[],collections:[]};
-   next.coverBlob=blob;
-   next.autoCover=true;
-   state.games[key]=next;
-   await writeLibraryState(state);
-   await refresh({forceDb:false});
-   return true;
   }
   async function toggleFavorite(record){
    const key=libraryKey(record);
@@ -707,7 +640,7 @@
       files.push(await getRecordFile(record));
       paths.push(folderName+'/'+record.path.slice(folderPath.length+1));
      }
-     return openFolder(files,paths,{path:folderPath,name:folderName});
+     return openFolder(files,paths);
     }
    });
   }
@@ -724,22 +657,11 @@
     }
    });
    const webProjectFolders=[];
-   const seenFolders=new Set();
-   const htmlCandidates=current
-    .filter(record=>/\.html?$/i.test(record.name)&&!/^(?:404|readme|license|changelog)\.html?$/i.test(record.name)&&record.path.includes('/'))
-    .sort((a,b)=>(/^index\.html?$/i.test(a.name)?0:1)-(/^index\.html?$/i.test(b.name)?0:1)||a.path.split('/').length-b.path.split('/').length);
-   htmlCandidates.forEach(record=>{
+   current.filter(record=>/^index\.html?$/i.test(record.name)).forEach(record=>{
     const slash=record.path.lastIndexOf('/');
     if(slash<0)return;
-    const path=record.path.slice(0,slash),pathLow=path.toLowerCase();
-    if(seenFolders.has(pathLow))return;
-    const contents=directoryContents.get(pathLow);
-    if(!contents||contents.records.length<=1)return;
-    const relNames=contents.records.map(item=>item.path.slice(path.length+1));
-    const engine=window.__retrotitlesCompatibility?.inspectWebEngine?.(relNames);
-    if(!/^index\.html?$/i.test(record.name)&&!engine)return;
-    seenFolders.add(pathLow);
-    webProjectFolders.push({...contents,name:path.split('/').pop(),isLibraryFolder:true,system:engine?.system||'browser',size:contents.records.reduce((total,item)=>total+item.size,0),addedAt:Math.max(...contents.records.map(item=>Number(item.addedAt)||0)),source:'folder'});
+    const path=record.path.slice(0,slash),contents=directoryContents.get(path.toLowerCase());
+    if(contents&&contents.records.length>1)webProjectFolders.push({...contents,name:path.split('/').pop(),isLibraryFolder:true,system:'browser',size:contents.records.reduce((total,item)=>total+item.size,0),addedAt:Math.max(...contents.records.map(item=>Number(item.addedAt)||0)),source:'folder'});
    });
    const webProjectFiles=new Set(webProjectFolders.flatMap(folder=>folder.records.map(record=>record.path.toLowerCase())));
    const titles=[...current.filter(record=>isTitleFile(record)&&!webProjectFiles.has(record.path.toLowerCase())),...webProjectFolders];
@@ -752,7 +674,7 @@
    if(!showSystems||!systems.includes(libraryFilters.system))libraryFilters.system='';
    if(!showSources||!sources.includes(libraryFilters.source))libraryFilters.source='';
    if(!showCollections||!collections.includes(libraryFilters.collection))libraryFilters.collection='';
-   const systemLabel=value=>ENGINE_LABELS[value]||librarySystemNames.get(value)||value;
+   const systemLabel=value=>value==='browser'?'Browser game':librarySystemNames.get(value)||value;
    const renderChips=(container,visible,values,selected,onSelect,allLabel,labelFor=value=>value)=>{
     if(!container)return;
     if(!visible||!values.length){
@@ -788,7 +710,6 @@
    filtered.sort((a,b)=>{
     if(sort==='name')return displayName(a).localeCompare(displayName(b),undefined,{sensitivity:'base'});
     if(sort==='added')return b.addedAt-a.addedAt||displayName(a).localeCompare(displayName(b));
-    if(sort==='playtime')return (state.playtime?.[libraryKey(b)]||0)-(state.playtime?.[libraryKey(a)]||0)||(state.recent[libraryKey(b)]||0)-(state.recent[libraryKey(a)]||0)||displayName(a).localeCompare(displayName(b));
     return (state.recent[libraryKey(b)]||b.addedAt)-(state.recent[libraryKey(a)]||a.addedAt)||displayName(a).localeCompare(displayName(b));
    });
    $('library-count').textContent=!initialSyncComplete&&titles.length===0
@@ -800,7 +721,6 @@
     state,
     displayName,
     systemLabel,
-    formatPlaytime,
     fallbackCoverFor,
     openRecord:(r,sys,btn)=>openRecord(r,sys,btn),
     openFolderRecord:(p,btn)=>openFolderRecord(p,btn)
@@ -827,11 +747,10 @@
     const details=document.createElement('div');details.className='lp-game-card-main';
     const title=document.createElement('span');title.className='lp-game-card-title';title.textContent=titleText;title.title=record.path;
     const meta=document.createElement('span');meta.className='lp-game-card-meta';
-    const sysName=record.isLibraryFolder?(record.system&&record.system!=='browser'?systemLabel(record.system):'Multi-file web'):systemLabel(record.system||'')||(extOf(record.name).toUpperCase()||'File');
+    const sysName=record.isLibraryFolder?'Multi-file web':systemLabel(record.system||'')||(extOf(record.name).toUpperCase()||'File');
     const sourceName=record.source.replace(/[-_]/g,' ');
-    const playtimeText=formatPlaytime(state.playtime?.[key]||0);
     const tagSummary=[...(Array.isArray(game.tags)?game.tags:[]),...(Array.isArray(game.collections)?game.collections:[])].slice(0,2);
-    meta.textContent=[sysName,sizeLabel(record.size),playtimeText,sourceName,...tagSummary].filter(Boolean).join(' · ');
+    meta.textContent=[sysName,sizeLabel(record.size),sourceName,...tagSummary].filter(Boolean).join(' · ');
     details.append(title,meta);
     const actions=document.createElement('div');actions.className='lp-game-card-actions';
     const play=makeButton('Play','Play '+titleText,()=>{
@@ -893,19 +812,7 @@
    const openBtn=makeButton('Open','Open '+record.name,()=>openRecord(record,'',openBtn).catch(error=>msg('Could not open file: '+error.message,false,'error')));
    actions.append(openBtn);
    if(['exe','com','bat'].includes(extOf(record.name))){
-    const dosBtn=makeButton('Try DOS','Try running '+record.name+' as a DOS program',async()=>{
-     try{
-      if(extOf(record.name)==='exe'&&window.__retrotitlesCompatibility?.inspectExeBuffer){
-       const file=await getRecordFile(record);
-       const info=window.__retrotitlesCompatibility.inspectExeBuffer(await file.slice(0,32768).arrayBuffer());
-       if(info?.isWindowsPE){
-        const eng=info.engineName?info.engineName+' ':'Windows PE ';
-        throw new Error(record.name+' is a '+eng+'executable, not a DOS program. Use a Web/HTML5 export folder or ZIP instead.');
-       }
-      }
-      await openRecord(record,'dos',dosBtn);
-     }catch(error){msg('Could not run '+record.name+' as DOS: '+error.message,false,'error')}
-    });
+    const dosBtn=makeButton('Try DOS','Try running '+record.name+' as a DOS program',()=>openRecord(record,'dos',dosBtn).catch(error=>msg('Could not run '+record.name+' as DOS: '+error.message,false,'error')));
     actions.append(dosBtn);
    }
    if(record.hasBlob||record.blob){
@@ -1159,10 +1066,6 @@
   window.__retrotitlesRefreshFiles=refresh;
   window.__retrotitlesClearIndexedFiles=clearAllIndexedFiles;
   window.__retrotitlesClearRuntimeCache=()=>clearRuntimeCache({reload:false});
-  window.__retrotitlesMarkPlayed=markPlayed;
-  window.__retrotitlesAddPlaytime=addPlaytime;
-  window.__retrotitlesSaveAutoCover=saveAutoCover;
-  window.__retrotitlesFormatPlaytime=formatPlaytime;
   manager.hidden=false;
   if(!supported){
    status.textContent='This browser does not support local file storage.';
@@ -1217,17 +1120,12 @@
    }
    const current=await readLibraryState(),merged={
     favorites:Array.from(new Set([...current.favorites,...(Array.isArray(incoming.favorites)?incoming.favorites:[]).map(safeBackupKey).filter(Boolean)])),
-    recent:{...current.recent},playtime:{...(current.playtime||{})},games:{...current.games}
+    recent:{...current.recent},games:{...current.games}
    };
    const importedRecent=incoming.recent&&typeof incoming.recent==='object'&&!Array.isArray(incoming.recent)?incoming.recent:{};
    Object.entries(importedRecent).slice(0,2000).forEach(([rawKey,value])=>{
     const key=safeBackupKey(rawKey),timestamp=Number(value);
     if(key&&Number.isFinite(timestamp)&&timestamp>0)merged.recent[key]=Math.max(Number(merged.recent[key])||0,timestamp);
-   });
-   const importedPlaytime=incoming.playtime&&typeof incoming.playtime==='object'&&!Array.isArray(incoming.playtime)?incoming.playtime:{};
-   Object.entries(importedPlaytime).slice(0,2000).forEach(([rawKey,value])=>{
-    const key=safeBackupKey(rawKey),ms=Number(value);
-    if(key&&Number.isFinite(ms)&&ms>0)merged.playtime[key]=Math.max(Number(merged.playtime[key])||0,ms);
    });
    const coverMap=new Map(covers.filter(item=>item&&typeof item.key==='string'&&item.blob instanceof Blob&&item.blob.type.startsWith('image/')&&item.blob.size<=12*1024*1024).map(item=>[safeBackupKey(item.key),item.blob]).filter(([key])=>key));
    const incomingGames=incoming.games&&typeof incoming.games==='object'&&!Array.isArray(incoming.games)?incoming.games:{};
@@ -1237,8 +1135,7 @@
     const game={title:title||old.title||'',tags:cleanBackupTokens(value.tags).length?cleanBackupTokens(value.tags):cleanBackupTokens(old.tags),collections:cleanBackupTokens(value.collections).length?cleanBackupTokens(value.collections):cleanBackupTokens(old.collections)};
     const cover=coverMap.get(key),existingCover=old.coverBlob;
     if(cover)game.coverBlob=cover;else if(existingCover instanceof Blob&&existingCover.type.startsWith('image/'))game.coverBlob=existingCover;
-    else if(value.coverRemoved||old.coverRemoved)game.coverRemoved=true;
-    if(!game.title&&!game.tags.length&&!game.collections.length&&!game.coverBlob&&!game.coverRemoved)delete merged.games[key];
+    if(!game.title&&!game.tags.length&&!game.collections.length&&!game.coverBlob)delete merged.games[key];
     else Object.defineProperty(merged.games,key,{value:game,writable:true,enumerable:true,configurable:true});
    });
    await writeLibraryState(merged);window.dispatchEvent(new CustomEvent('library-updated'));
