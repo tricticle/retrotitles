@@ -517,6 +517,7 @@
       this.contextLost = false;
       this.boundContextCanvas = null;
       this.lastSourceCanvas = null;
+      this.pendingCapture = null;
 
       // Real FPS measurement counters (never inflated/faked)
       this.frameCount = 0;
@@ -1141,6 +1142,11 @@
       this.lastVisibleCanvases = [];
       this.compositeCanvas = null;
       this.compositeCtx = null;
+      if (this.pendingCapture) {
+        clearTimeout(this.pendingCapture.timer);
+        this.pendingCapture.resolve(null);
+        this.pendingCapture = null;
+      }
       this.resetFrameHistory();
       this.restoreSourceVisibility();
       if (this.iframe) this.iframe.style.filter = window.__retrotitlesLegacyFilter || '';
@@ -1436,6 +1442,15 @@
 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
+        if (this.pendingCapture && this.framesUploaded > 0) {
+          const capture = this.pendingCapture;
+          this.pendingCapture = null;
+          clearTimeout(capture.timer);
+          this.encodeCanvasThumbnail(this.hostCanvas, capture.maxWidth, capture.maxHeight)
+            .then(capture.resolve)
+            .catch(() => capture.resolve(null));
+        }
+
         if (this.framesUploaded <= 2) {
           const glErr = gl.getError();
           if (glErr !== gl.NO_ERROR) {
@@ -1478,6 +1493,94 @@
         smoothingActive: refreshExceedsGame,
         perfHudMode: this.config.perfHudMode || 'compact'
       });
+    }
+
+    async encodeCanvasThumbnail(sourceCanvas, maxWidth = 480, maxHeight = 360) {
+      if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) return null;
+      try {
+        const probeW = 48, probeH = 36;
+        const probe = document.createElement('canvas');
+        probe.width = probeW;
+        probe.height = probeH;
+        const pCtx = probe.getContext('2d', { willReadFrequently: true });
+        if (!pCtx) return null;
+        pCtx.drawImage(sourceCanvas, 0, 0, probeW, probeH);
+        const data = pCtx.getImageData(0, 0, probeW, probeH).data;
+        let minLum = 255, maxLum = 0, lumSum = 0, opaqueCount = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 16) continue;
+          opaqueCount++;
+          const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          if (lum < minLum) minLum = lum;
+          if (lum > maxLum) maxLum = lum;
+          lumSum += lum;
+        }
+        if (opaqueCount < 20) return null;
+        const avgLum = lumSum / opaqueCount;
+        if (maxLum - minLum < 10 && avgLum < 14) return null;
+
+        const scale = Math.min(1, maxWidth / sourceCanvas.width, maxHeight / sourceCanvas.height);
+        const outW = Math.max(1, Math.round(sourceCanvas.width * scale));
+        const outH = Math.max(1, Math.round(sourceCanvas.height * scale));
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW;
+        outCanvas.height = outH;
+        const outCtx = outCanvas.getContext('2d');
+        if (!outCtx) return null;
+        outCtx.fillStyle = '#080a0e';
+        outCtx.fillRect(0, 0, outW, outH);
+        outCtx.drawImage(sourceCanvas, 0, 0, outW, outH);
+
+        const toBlob = type => new Promise(resolve => {
+          try { outCanvas.toBlob(resolve, type, 0.86); }
+          catch (e) { resolve(null); }
+        });
+        let blob = await toBlob('image/webp');
+        if (!blob || !blob.size || blob.type !== 'image/webp') {
+          blob = await toBlob('image/png');
+        }
+        if (!blob || !blob.size || blob.size > 4 * 1024 * 1024) return null;
+        return blob;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    captureFrameBlob({ maxWidth = 480, maxHeight = 360 } = {}) {
+      if (!this.active) return Promise.resolve(null);
+      const useWebglCapture = Boolean(
+        this.config.pipeline === 'webgl2'
+        && this.gl
+        && !this.tainted
+        && !this.contextLost
+        && this.hostCanvas
+        && !this.hostCanvas.hidden
+        && this.framesUploaded > 0
+      );
+      if (useWebglCapture) {
+        if (this.pendingCapture) {
+          clearTimeout(this.pendingCapture.timer);
+          this.pendingCapture.resolve(null);
+        }
+        return new Promise(resolve => {
+          const timer = setTimeout(() => {
+            if (this.pendingCapture && this.pendingCapture.resolve === resolve) {
+              this.pendingCapture = null;
+            }
+            const src = this.refreshSourceCanvasCache(true);
+            if (src) {
+              this.encodeCanvasThumbnail(this.compositeVisibleCanvases(src), maxWidth, maxHeight).then(resolve).catch(() => resolve(null));
+            } else {
+              resolve(null);
+            }
+          }, 350);
+          this.pendingCapture = { resolve, maxWidth, maxHeight, timer };
+          this.needsRedraw = true;
+        });
+      }
+      const src = this.refreshSourceCanvasCache(true);
+      if (!src) return Promise.resolve(null);
+      return this.encodeCanvasThumbnail(this.compositeVisibleCanvases(src), maxWidth, maxHeight);
     }
   }
 

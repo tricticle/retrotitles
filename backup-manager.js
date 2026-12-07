@@ -54,10 +54,11 @@
    ]);
    const estimatedBytes=library.files.reduce((total,entry)=>total+(entry.blob?.size||0),0)+saveEntries.reduce((total,entry)=>total+(entry.bytes?.byteLength||0),0)+Object.values(library.state.games||{}).reduce((total,entry)=>total+(entry.coverBlob?.size||0),0);
    if(estimatedBytes>MAX_ARCHIVE_BYTES-1024*1024)throw new Error('This backup would exceed 512 MB. Turn off library files or split the backup into smaller files.');
-   const zip=new Zip(),manifest={format:'retrotitles-backup',version:1,createdAt:new Date().toISOString(),library:{favorites:library.state.favorites,recent:library.state.recent,games:{}},settings:collectSettings(),covers:[],files:[],saves:[],includedFiles:Boolean(document.getElementById('backup-include-files').checked)};
+   const zip=new Zip(),manifest={format:'retrotitles-backup',version:1,createdAt:new Date().toISOString(),library:{favorites:library.state.favorites,recent:library.state.recent,playtime:library.state.playtime||{},games:{}},settings:collectSettings(),covers:[],files:[],saves:[],includedFiles:Boolean(document.getElementById('backup-include-files').checked)};
    let coverIndex=0;
    for(const [key,details] of Object.entries(library.state.games||{})){
     const game={title:details.title||'',tags:Array.isArray(details.tags)?details.tags:[],collections:Array.isArray(details.collections)?details.collections:[]};
+    if(details.coverRemoved)game.coverRemoved=true;
     if(details.coverBlob instanceof Blob&&details.coverBlob.size<=12*1024*1024&&details.coverBlob.type.startsWith('image/')){
      const path='covers/'+coverIndex+'.'+(details.coverBlob.type.split('/')[1]?.replace(/[^a-z0-9]/gi,'')||'image');coverIndex++;
      zip.file(path,details.coverBlob);manifest.covers.push({key,path,type:details.coverBlob.type,size:details.coverBlob.size});game.coverPath=path;

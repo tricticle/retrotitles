@@ -5,6 +5,10 @@ const {
   inspectRpgMaker,
   isDesktopRpgMaker,
   inspectGodotWeb,
+  inspectWebEngine,
+  inspectDesktopEngine,
+  detectHtmlEngine,
+  inspectExeBuffer,
   findStreamIndex,
   findMissingRpgMakerScripts,
   resolveLive2dRuntimePath,
@@ -211,22 +215,35 @@ const CORES = {
   d64: 'c64', d71: 'c64', d80: 'c64', d81: 'c64', d82: 'c64', g64: 'c64', g41: 'c64', x64: 'c64', nib: 'c64', d2m: 'c64', d4m: 'c64', t64: 'c64', tcrt: 'c64', prg: 'c64', p00: 'c64', crt: 'c64', cmd: 'c64', vfl: 'c64', vsf: 'c64',
   sna: 'cap32', cdt: 'cap32', cpr: 'cap32', voc: 'cap32', kcr: 'crocods',
   p: '81', z80: 'fuse', rzx: 'fuse', scl: 'fuse', trd: 'fuse', wad: 'prboom', iwad: 'prboom', pwad: 'prboom',
-  cso: 'psp', prx: 'psp', elf: 'psp', conf: 'dos'
+  cso: 'psp', prx: 'psp', elf: 'psp', conf: 'dos',
+  ima: 'v86', vfd: 'v86'
+};
+
+const ENGINE_SYSTEM_LABELS = {
+  vn: 'VN',
+  renpy: "Ren'Py",
+  unity: 'Unity',
+  rpgm: 'RPGM',
+  unreal: 'Unreal Engine',
+  godot: 'Godot Web',
+  v86: 'x86 PC (v86)'
 };
 
 const AMBIGUOUS_CANDIDATES = {
   bin: ['psx', 'segaMD', 'segaCD', 'segaSaturn', 'atari2600', '3do'],
   cue: ['psx', 'segaCD', 'segaSaturn', 'pce', '3do'],
-  iso: ['psp', 'psx', 'segaCD', '3do', 'dos'],
+  iso: ['psp', 'psx', 'segaCD', '3do', 'v86', 'dos'],
   chd: ['psx', 'segaCD', 'segaSaturn', 'arcade', 'mame'],
-  img: ['psx', 'dos', 'segaCD'],
+  img: ['psx', 'v86', 'dos', 'segaCD'],
+  ima: ['v86', 'dos'],
+  vfd: ['v86', 'dos'],
   ccd: ['psx', 'segaCD'],
   tap: ['c64', 'fuse', 'cap32'],
   dsk: ['cap32', 'crocods', 'fuse', 'amiga'],
   exe: ['dos'],
   com: ['dos'],
   bat: ['dos'],
-  zip: ['arcade', 'mame', 'dos', 'nes', 'snes', 'gba', 'segaMD']
+  zip: ['arcade', 'mame', 'dos', 'v86', 'nes', 'snes', 'gba', 'segaMD']
 };
 
 const SYSTEM_CORES = {
@@ -316,6 +333,57 @@ async function resolvePyodideUrl() {
     } catch (e) {}
   }
   return 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';
+}
+
+async function resolveV86Assets() {
+  if (runtimeIsLocal()) {
+    try {
+      const res = await fetch('runtime/v86/libv86.js', { method: 'HEAD', cache: 'no-store' });
+      if (res.ok) {
+        return {
+          lib: 'runtime/v86/libv86.js',
+          wasm: 'runtime/v86/v86.wasm',
+          seabios: 'runtime/v86/seabios.bin',
+          vgabios: 'runtime/v86/vgabios.bin'
+        };
+      }
+    } catch (e) {}
+  }
+  return {
+    lib: 'https://cdn.jsdelivr.net/npm/v86@0.5.494/build/libv86.js',
+    wasm: 'https://cdn.jsdelivr.net/npm/v86@0.5.494/build/v86.wasm',
+    seabios: 'https://copy.sh/v86/bios/seabios.bin',
+    vgabios: 'https://copy.sh/v86/bios/vgabios.bin'
+  };
+}
+
+function v86Page(source, filename, fileSize, streamed, assets, title = 'x86 PC') {
+  const absLib = new URL(assets.lib, location.href).href;
+  const absWasm = new URL(assets.wasm, location.href).href;
+  const absSeabios = new URL(assets.seabios, location.href).href;
+  const absVgabios = new URL(assets.vgabios, location.href).href;
+  const absSrc = /^(?:blob:|data:|https?:)/i.test(source) ? source : new URL(source, location.href).href;
+  const ext = String(filename || '').split('.').pop().toLowerCase();
+  const isFloppy = ['ima', 'vfd'].includes(ext) || (ext === 'img' && fileSize > 0 && fileSize <= 2949120);
+  const driveKey = ext === 'iso' ? 'cdrom' : isFloppy ? 'fda' : 'hda';
+  const useAsyncStream = Boolean(streamed && !isFloppy && fileSize > 0);
+  const mediaSpec = useAsyncStream ? { url: absSrc, async: true, size: fileSize } : { url: absSrc };
+  const failure = 'Could not load x86 PC (v86) runtime from ' + absLib;
+  const cfg = JSON.stringify({
+    wasm_path: absWasm,
+    memory_size: 128 * 1024 * 1024,
+    vga_memory_size: 8 * 1024 * 1024,
+    bios: { url: absSeabios },
+    vga_bios: { url: absVgabios },
+    [driveKey]: mediaSpec,
+    autostart: true
+  });
+  return HEAD + '<title>' + esc(String(title || 'x86 PC')) + '</title>' +
+    '<style>html,body{margin:0;width:100%;height:100%;background:#080a0e;overflow:hidden;display:flex;align-items:center;justify-content:center}#v86-screen{width:100%;height:100%;display:flex;align-items:center;justify-content:center;outline:none}#v86-screen canvas{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:block}#v86-screen>div{white-space:pre;font:14px ui-monospace,monospace;line-height:14px;color:#e6eaf2}#v86-status{position:fixed;top:10px;left:10px;padding:4px 9px;border-radius:6px;background:rgba(12,16,26,.78);color:#dce4f2;font:12px/1.3 sans-serif;pointer-events:none;z-index:10;transition:opacity .35s}</style>' +
+    '<script src="' + absLib + '" crossorigin="anonymous" onerror=\'document.addEventListener("DOMContentLoaded",()=>{const s=document.getElementById("v86-status");if(s)s.textContent=' + JSON.stringify(failure) + '})\'><\/script>' +
+    '</head><body><div id="v86-status">Booting x86 PC…</div><div id="v86-screen" tabindex="0"><div></div><canvas></canvas></div><script>\n' +
+    'addEventListener("load",()=>{try{const Ctor=window.V86||window.V86Starter;if(typeof Ctor!=="function")throw new Error("V86 constructor unavailable");const sc=document.getElementById("v86-screen"),st=document.getElementById("v86-status");const opts=Object.assign(' + cfg + ',{screen_container:sc,screen:{container:sc,use_graphical_text:true}});const emu=new Ctor(opts);window.__v86=emu;window.__rtCleanup=function(){try{emu.stop&&emu.stop();emu.destroy&&emu.destroy()}catch(e){}};emu.add_listener("emulator-ready",function(){if(st){st.textContent="x86 PC Ready";setTimeout(()=>{st.style.opacity="0"},1500)}});sc.addEventListener("click",function(){sc.focus();const cv=sc.querySelector("canvas");if(cv&&cv.requestPointerLock)try{cv.requestPointerLock()}catch(e){}});sc.focus()}catch(err){const st=document.getElementById("v86-status");if(st)st.textContent="v86 boot failed: "+(err&&err.message||err)}});\n' +
+    '<\/script></body></html>';
 }
 
 const wrapJS = js => HEAD + '<style>html,body{margin:0;height:100%;background:#080a0e;overflow:hidden}canvas{display:block;margin:0 auto;max-width:100%}</style></head><body><canvas id="canvas" width="800" height="600"></canvas><script>\n' + esc(js) + '\n<\/script></body></html>';
@@ -1191,7 +1259,7 @@ const pyPage = (code, runtimeUrl = 'runtime/pyodide/pyodide.js') => {
 };
 
 const norm = p => { const o = []; p.replace(/\\/g, '/').split('/').forEach(s => { if (s === '..') o.pop(); else if (s && s !== '.') o.push(s); }); return o.join('/'); };
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream', mtn: 'text/plain; charset=utf-8', moc: 'application/octet-stream', moc3: 'application/octet-stream', cmo3: 'application/octet-stream', can3: 'application/octet-stream' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream', pak: 'application/octet-stream', data: 'application/octet-stream', rpa: 'application/octet-stream', ima: 'application/octet-stream', vfd: 'application/octet-stream', zip: 'application/zip', mtn: 'text/plain; charset=utf-8', moc: 'application/octet-stream', moc3: 'application/octet-stream', cmo3: 'application/octet-stream', can3: 'application/octet-stream' };
 const mimeOf = n => MIME[n.split('.').pop().toLowerCase()] || 'application/octet-stream';
 
 const live2dAssetCache = new Map();
@@ -1302,11 +1370,11 @@ function zipAssetPath(ref, base = '') {
 
 async function build(z, loadId = loadSequence) {
   const names = Object.keys(z.files).filter(n => !z.files[n].dir && !n.startsWith('__MACOSX'));
-  const idx = names.filter(n => /(^|\/)index\.html?$/i.test(n)).sort((a, b) => a.split('/').length - b.split('/').length)[0];
+  const idx = findStreamIndex(names);
   if (!idx) throw new Error('No start page was found in this archive.');
   const base = idx.includes('/') ? idx.slice(0, idx.lastIndexOf('/') + 1) : '';
   const raw = await z.files[idx].async('string');
-  if (names.some(n => /\.loader\.js$/i.test(n))) {
+  if (names.some(n => /(?:\.loader|unityloader)\.js$/i.test(n))) {
     if (names.some(n => /\.(br|gz)$/i.test(n))) throw new Error('This Unity build is compressed (.br/.gz). Host via HTTP streaming.');
     let out = raw; portable = false;
     const files = names.filter(n => n.startsWith(base) && n !== idx).sort((a, b) => b.length - a.length);
@@ -3036,7 +3104,68 @@ const addCtl = (h, includeControls = true, controlScope = 'default', fallbackSco
   return i < 0 ? page + controls : page.slice(0, i) + controls + page.slice(i);
 };
 
-let streamUrl = null, provider = null, providerId = null, loadSequence = 0, activeReader = null, customControlsAvailable = true, activeRom = null, activeGameRecord = null, activeControlScope = 'default';
+let streamUrl = null, provider = null, providerId = null, loadSequence = 0, activeReader = null, customControlsAvailable = true, activeRom = null, activeGameRecord = null, activeControlScope = 'default', activeEngineSystem = '';
+const activePlaySession = { record: null, startedAt: 0, timer: 0, coverTimers: [], coverSaved: false };
+function flushPlaySession() {
+  if (!activePlaySession.record || !activePlaySession.startedAt) return;
+  const now = Date.now();
+  const delta = Math.max(0, now - activePlaySession.startedAt);
+  activePlaySession.startedAt = document.visibilityState === 'hidden' ? 0 : now;
+  if (delta >= 1000) {
+    window.__retrotitlesAddPlaytime?.(activePlaySession.record, delta);
+  }
+}
+function clearPlaySession() {
+  flushPlaySession();
+  if (activePlaySession.timer) clearInterval(activePlaySession.timer);
+  activePlaySession.timer = 0;
+  while (activePlaySession.coverTimers.length) clearTimeout(activePlaySession.coverTimers.pop());
+  activePlaySession.record = null;
+  activePlaySession.startedAt = 0;
+  activePlaySession.coverSaved = false;
+}
+async function attemptAutoCover(record) {
+  if (!record?.path || activePlaySession.coverSaved || activePlaySession.record !== record || $('stage').style.display === 'none') return;
+  try {
+    let blob = await window.__retrotitlesUpscaler?.captureFrameBlob?.({ maxWidth: 480, maxHeight: 360 });
+    if (!blob) {
+      const emu = activeEmulatorInstance();
+      if (emu && typeof emu.screenshot === 'function') {
+        const shot = emu.screenshot();
+        if (shot instanceof Uint8Array && shot.byteLength > 0) {
+          blob = new Blob([shot], { type: 'image/png' });
+        } else if (typeof shot === 'string' && shot.startsWith('data:image/')) {
+          blob = await fetch(shot).then(r => r.blob()).catch(() => null);
+        }
+      }
+    }
+    if (blob && activePlaySession.record === record) {
+      const saved = await window.__retrotitlesSaveAutoCover?.(record, blob);
+      if (saved) activePlaySession.coverSaved = true;
+    }
+  } catch (e) {}
+}
+function startPlaySession(record) {
+  clearPlaySession();
+  if (!record?.path) return;
+  activePlaySession.record = record;
+  activePlaySession.startedAt = document.visibilityState === 'hidden' ? 0 : Date.now();
+  activePlaySession.timer = setInterval(() => {
+    if ($('stage').style.display !== 'none' && document.visibilityState !== 'hidden') {
+      flushPlaySession();
+    }
+  }, 15000);
+  [4500, 10500, 19000].forEach(delay => {
+    activePlaySession.coverTimers.push(setTimeout(() => { attemptAutoCover(record); }, delay));
+  });
+}
+window.addEventListener('pagehide', flushPlaySession);
+async function prepareV86(source, filename, fileSize, streamed, loadId, title = 'x86 PC') {
+  const assets = await resolveV86Assets();
+  if (loadId !== loadSequence) return '';
+  activeRom = { source, system: 'v86', title, filename, fileSize, streamed, cores: ['v86'], coreId: 'v86', loadId };
+  return v86Page(source, filename, fileSize, streamed, assets, title);
+}
 const hasTouchInput = () => Boolean(navigator.maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches);
 const canSW = () => 'serviceWorker' in navigator && window.isSecureContext;
 function withTimeout(promise, milliseconds, message) {
@@ -3084,6 +3213,7 @@ const gameObjectUrls = new Set();
 function createGameObjectURL(blob) { const url = URL.createObjectURL(blob); gameObjectUrls.add(url); return url; }
 
 function cleanupGame() {
+  clearPlaySession();
   window.__retrotitlesUpscaler?.detach?.();
   window.__retrotitlesUpscaler?.setActiveSystem?.('');
   if (activeRom) {
@@ -3093,7 +3223,7 @@ function cleanupGame() {
   gameObjectUrls.forEach(url => URL.revokeObjectURL(url));
   gameObjectUrls.clear();
   const previousStreamId = providerId;
-  activeRom = null; activeGameRecord = null; streamUrl = null; provider = null; providerId = null;
+  activeRom = null; activeGameRecord = null; activeEngineSystem = ''; streamUrl = null; provider = null; providerId = null;
   window.__rtSyncGameLookup = null; window.__rtAsyncGameLookup = null;
   if (previousStreamId && 'serviceWorker' in navigator) {
     try { navigator.serviceWorker.controller?.postMessage({ type: 'rt-clear-active-stream', streamId: previousStreamId }); } catch (e) {}
@@ -3131,7 +3261,7 @@ function setLoadedTitle(title, size = '') {
 
 /* ==================== HERO SPOTLIGHT & QUICK SEARCH ==================== */
 let spotlightCoverBlobUrl = null;
-window.__retrotitlesOnLibraryData = ({ titles, state, displayName, systemLabel, fallbackCoverFor, openRecord, openFolderRecord }) => {
+window.__retrotitlesOnLibraryData = ({ titles, state, displayName, systemLabel, formatPlaytime, fallbackCoverFor, openRecord, openFolderRecord }) => {
   const bg = $('spotlight-bg'), eyebrow = $('spotlight-eyebrow'), titleEl = $('spotlight-title'), metaEl = $('spotlight-meta'), btn = $('spotlight-play-btn'), btnLabel = $('spotlight-play-label');
   if (!bg || !titleEl || !btn) return;
   if (spotlightCoverBlobUrl) {
@@ -3153,8 +3283,11 @@ window.__retrotitlesOnLibraryData = ({ titles, state, displayName, systemLabel, 
   const label = displayName(top);
   eyebrow.textContent = state?.recent?.[key] ? 'CONTINUE PLAYING' : 'READY TO LAUNCH';
   titleEl.textContent = label;
-  const sysText = top.isLibraryFolder ? 'Multi-file Web Build' : (systemLabel(top.system || '') || top.name.split('.').pop().toUpperCase());
-  metaEl.textContent = [sysText, sizeLabel(top.size), 'WebGL2 Upscaler & Auto-HDR Ready'].filter(Boolean).join(' · ');
+  const sysText = top.isLibraryFolder
+    ? ((top.system && top.system !== 'browser') ? (ENGINE_SYSTEM_LABELS[top.system] || systemLabel(top.system)) : 'Multi-file Web Build')
+    : (ENGINE_SYSTEM_LABELS[top.system] || systemLabel(top.system || '') || top.name.split('.').pop().toUpperCase());
+  const playedText = typeof formatPlaytime === 'function' ? formatPlaytime(state?.playtime?.[key] || 0) : '';
+  metaEl.textContent = [sysText, sizeLabel(top.size), playedText, 'WebGL2 Upscaler & Auto-HDR Ready'].filter(Boolean).join(' · ');
   btnLabel.textContent = state?.recent?.[key] ? 'Resume Session' : 'Launch Title';
 
   if (details.coverBlob instanceof Blob && details.coverBlob.type.startsWith('image/')) {
@@ -4033,7 +4166,7 @@ async function refreshSetupPanel() {
     const cards = [
       { label: 'THREADS & ISOLATION', title: env.crossOriginIsolated ? 'COOP/COEP Active' : 'Single-Thread Mode', detail: env.sharedArrayBuffer ? 'SharedArrayBuffer ready for PSP & DOS' : 'Fallback cores used', ok: env.crossOriginIsolated },
       { label: 'HOST GPU COMPOSITOR', title: env.webgl2 ? 'WebGL2 Hardware Ready' : 'SVG/CSS Fallback', detail: env.displayP3 ? 'Display-P3 Wide Color Gamut active' : 'Standard sRGB gamut active', ok: env.webgl2 },
-      { label: 'LOCAL CORES ON DISK', title: env.localEmulatorJS ? 'Local Runtimes Verified' : 'CDN Automatic Mode', detail: `EJS: ${env.localEmulatorJS ? 'OK' : 'CDN'} · Ruffle: ${env.localRuffle ? 'OK' : 'CDN'} · Py: ${env.localPyodide ? 'OK' : 'CDN'} · Live2D: ${env.localLive2D ? 'OK' : 'CDN'}`, ok: env.localEmulatorJS },
+      { label: 'LOCAL CORES ON DISK', title: env.localEmulatorJS ? 'Local Runtimes Verified' : 'CDN Automatic Mode', detail: `EJS: ${env.localEmulatorJS ? 'OK' : 'CDN'} · Ruffle: ${env.localRuffle ? 'OK' : 'CDN'} · Py: ${env.localPyodide ? 'OK' : 'CDN'} · Live2D: ${env.localLive2D ? 'OK' : 'CDN'} · v86: ${env.localV86 ? 'OK' : 'CDN'}`, ok: env.localEmulatorJS },
       { label: 'OFFLINE CACHE & BIOS', title: `${env.cachedRuntimeCount} cached · ${env.biosCount} BIOS`, detail: 'Stored privately in browser storage', ok: env.cachedRuntimeCount > 0 || env.biosCount > 0 }
     ];
     envGrid.replaceChildren(...cards.map(card => {
@@ -4139,7 +4272,7 @@ window.__retrotitlesSaveManager({ $, msg, sizeLabel, getTitleName: () => name })
 window.__retrotitlesFileManager({
   $, msg, sizeLabel,
   openFile: (file, record, systemOverride) => load(file, { ingested: true, source: 'library', record, systemOverride }),
-  openFolder: (files, paths) => loadFolder(files, paths),
+  openFolder: (files, paths, record) => loadFolder(files, paths, 0, { record }),
   isLaunchingKey: key => Boolean(activeLaunchKey && activeLaunchKey === key),
   onLaunchStart: ({ key, title, meta }) => {
     activeLaunchKey = key;
@@ -4447,19 +4580,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
 
 function engineWebExport(entries) {
   const names = entries.map(entry => norm(entry.name));
-  const indexes = names.filter(path => /(^|\/)index\.html?$/i.test(path));
-  if (!indexes.length) return null;
-  const indexFor = asset => indexes.filter(index => {
-    const dir = index.includes('/') ? index.slice(0, index.lastIndexOf('/') + 1) : '';
-    return asset.startsWith(dir);
-  }).sort((a, b) => b.lastIndexOf('/') - a.lastIndexOf('/'))[0] || findStreamIndex(names);
-  const unityLoader = names.find(path => /\.loader\.js$/i.test(path));
-  if (unityLoader) return { name: 'Unity', index: indexFor(unityLoader) };
-  const godot = inspectGodotWeb(names);
-  if (godot) return godot;
-  const wasm = names.find(path => /\.wasm(?:\.(?:br|gz))?$/i.test(path));
-  const hasPayload = names.some(path => /\.(?:pak|data|pck)(?:\.(?:br|gz))?$/i.test(path));
-  return wasm && hasPayload ? { name: 'Unreal / WASM Engine', index: indexFor(wasm) } : null;
+  return inspectWebEngine(names);
 }
 
 async function zipRequiresStreaming(entries, index) {
@@ -4512,38 +4633,64 @@ function showStream(controls = true, page = '') {
   $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
 }
 
-async function loadFolder(files, paths = [], requestedLoadId = 0) {
+async function loadFolder(files, paths = [], requestedLoadId = 0, { record = null } = {}) {
   if (!files.length) return;
   if (activeReader) activeReader.cancel().catch(() => {});
   const loadId = requestedLoadId || ++loadSequence;
   if (loadId !== loadSequence) return;
   const folderName = (paths[0] || files[0].webkitRelativePath || files[0].name).split('/')[0] || 'Local folder';
-  cleanupGame(); activeGameRecord = null; activeControlScope = 'default'; customControlsAvailable = true; name = folderName; resetTouchControls(); setLoadedTitle(name, files.length + ' files');
+  const folderRecord = record?.path ? record : { path: folderName, name: folderName };
+  cleanupGame(); activeGameRecord = folderRecord; activeControlScope = 'default'; customControlsAvailable = true; name = folderName; resetTouchControls(); setLoadedTitle(name, files.length + ' files');
   setPlayLoading(true, { title: folderName, meta: files.length + ' files · Folder build', status: 'Checking ' + files.length + ' folder files…' });
   msg('Checking ' + files.length + ' folder files…', true);
   try {
     const entries = files.map((f, index) => ({ name: paths[index] || f.webkitRelativePath || f.name, get: async () => f }));
     const names = entries.map(entry => entry.name);
+    const webEngine = inspectWebEngine(names);
+    if (webEngine?.system === 'rpgm' && webEngine.missing?.length) {
+      throw new Error((webEngine.fullName || 'RPGM') + ' export is incomplete. Missing: ' + webEngine.missing.join(', '));
+    }
+    const desktopEngine = !webEngine ? inspectDesktopEngine(names) : null;
+    if (desktopEngine) throw new Error(desktopEngine.message);
     if (isDesktopRpgMaker(names)) throw new Error(desktopRpgMakerMessage);
     const rpgProject = inspectRpgMaker(names);
-    if (rpgProject?.missing.length) throw new Error(rpgProject.name + ' export is incomplete. Missing: ' + rpgProject.missing.join(', '));
+    if (rpgProject?.missing.length) throw new Error((rpgProject.name || 'RPGM') + ' export is incomplete. Missing: ' + rpgProject.missing.join(', '));
     if (rpgProject) {
       msg('Checking ' + rpgProject.name + ' scripts…', true);
       const missingScripts = await findMissingRpgMakerScripts(entries, rpgProject.index);
       if (loadId !== loadSequence) return;
       if (missingScripts.length) throw new Error(rpgProject.name + ' missing scripts: ' + missingScripts.join(', '));
     }
-    const streamIndex = rpgProject?.index || findStreamIndex(names);
+    const streamIndex = webEngine?.index || rpgProject?.index || findStreamIndex(names);
     if (!streamIndex) {
-      // Check if folder contains ROM or DOS program
-      const dosExec = entries.find(e => /\.(exe|com|bat|conf)$/i.test(e.name));
       const cueEntry = entries.find(e => /\.cue$/i.test(e.name));
       const romEntry = cueEntry || entries.find(e => CORES[e.name.split('.').pop().toLowerCase()]);
+      const dosExec = entries.find(e => /\.(exe|com|bat|conf)$/i.test(e.name));
+      if (dosExec && /\.exe$/i.test(dosExec.name)) {
+        const execFile = await dosExec.get();
+        const exeInfo = inspectExeBuffer(await execFile.slice(0, 32768).arrayBuffer());
+        if (exeInfo.isWindowsPE) {
+          throw new Error(exeInfo.engineName
+            ? dosExec.name + ' is a Windows ' + exeInfo.engineName + ' build, not a DOS program. Select a Web/HTML5 export folder or ZIP instead.'
+            : dosExec.name + ' is a Windows PE executable, not a DOS program. For VN, Ren\'Py, Unity, RPGM, or Unreal Engine titles, select the Web/HTML5 export.');
+        }
+      }
       if (romEntry || dosExec) {
         const target = romEntry || dosExec;
         const ext = target.name.split('.').pop().toLowerCase();
         const sys = dosExec ? 'dos' : (CORES[ext] || await window.__retrotitlesSetup?.promptSystemChoice?.({ filename: folderName, ext, candidates: AMBIGUOUS_CANDIDATES[ext] || ['psx', 'dos'] }));
-        if (sys && await streamRomArchive(entries, target, loadId)) {
+        if (sys === 'v86' && canSW()) {
+          const targetBlob = await target.get();
+          if (await streamRomArchive(entries, target, loadId)) {
+            html = addCtl(await prepareV86(streamUrl, target.name, targetBlob.size || 0, true, loadId, folderName), false);
+            if (loadId !== loadSequence) return;
+            setLoadedTitle(name, ENGINE_SYSTEM_LABELS.v86 + ' · ' + files.length + ' files');
+            msg('Booting ' + target.name + ' in ' + ENGINE_SYSTEM_LABELS.v86 + '.');
+            showStream(false, html);
+            return;
+          }
+        }
+        if (sys && sys !== 'v86' && await streamRomArchive(entries, target, loadId)) {
           html = addCtl(await prepareRom(streamUrl, sys, folderName, true, loadId), false);
           if (loadId !== loadSequence) return;
           showIsolationWarning(sys);
@@ -4552,7 +4699,7 @@ async function loadFolder(files, paths = [], requestedLoadId = 0) {
           return;
         }
       }
-      throw new Error('No start page (index.html) or recognized ROM was found in this folder.');
+      throw new Error('No start page (HTML), supported engine (VN, Ren\'Py, Unity, RPGM, Unreal Engine), or recognized ROM was found in this folder.');
     }
     if (!canSW()) {
       throw new Error(isIOSWebKit()
@@ -4561,7 +4708,14 @@ async function loadFolder(files, paths = [], requestedLoadId = 0) {
     }
     const streamed = await streamFrom(entries, loadId, streamIndex);
     if (!streamed || loadId !== loadSequence) return;
-    msg('Streaming folder (' + files.length + ' files).');
+    if (webEngine?.system) activeEngineSystem = webEngine.system;
+    const engineTitle = webEngine?.name || (rpgProject ? 'RPGM' : '');
+    if (engineTitle) {
+      setLoadedTitle(name, engineTitle + ' · ' + files.length + ' files');
+      msg('Streaming ' + engineTitle + ' (' + files.length + ' files).');
+    } else {
+      msg('Streaming folder (' + files.length + ' files).');
+    }
     showStream();
   } catch (e) { if (loadId === loadSequence) msg(e.message, false, 'error'); }
   finally {
@@ -4706,6 +4860,11 @@ function applyTitleCanvasSettings() {
 
 window.addEventListener('resize', scheduleTitleCanvasSettings);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    flushPlaySession();
+  } else if ($('stage').style.display !== 'none' && activePlaySession.record) {
+    activePlaySession.startedAt = Date.now();
+  }
   if (!activeRom) return;
   const emulator = activeEmulatorInstance();
   if (document.hidden) {
@@ -4832,9 +4991,16 @@ function updateGameRenderer(value) {
   $('game-settings-status').textContent = 'Renderer preference saved. Restart title to apply.';
 }
 
-function restartCurrentGame() {
+async function restartCurrentGame() {
   if (!activeRom) { play(); return; }
   const game = activeRom, loadId = ++loadSequence; game.loadId = loadId;
+  if (game.system === 'v86') {
+    const page = await prepareV86(game.source, game.filename, game.fileSize, game.streamed, loadId, game.title);
+    if (loadId !== loadSequence) return;
+    html = game.streamed ? addCtl(page, false) : page;
+    play();
+    return;
+  }
   const page = romPage(game.source, game.system, game.title, game.streamed, game.coreId, game.biosPath, game.runtimeRoot);
   html = game.streamed ? addCtl(page, false) : page;
   play();
@@ -4842,7 +5008,7 @@ function restartCurrentGame() {
 
 function play() {
   setTouchControlsActive(shouldShowTouchControls());
-  const currentSys = activeRom?.system || activeGameRecord?.system || 'html5';
+  const currentSys = activeRom?.system || activeEngineSystem || activeGameRecord?.system || 'html5';
   window.__retrotitlesUpscaler?.setActiveSystem?.(currentSys);
   syncUpscalerUI();
   const f = $('fr');
@@ -4867,6 +5033,7 @@ function play() {
   if (streamUrl && !html) { f.removeAttribute('srcdoc'); f.src = streamUrl; }
   else { f.removeAttribute('src'); f.srcdoc = html; }
   window.__retrotitlesUpscaler?.attach($('player'), $('fr'), $('upscaler-canvas'));
+  if (activeGameRecord) startPlaySession(activeGameRecord);
 }
 
 $('game-settings-open').addEventListener('click', () => { syncGameSettings(); $('game-settings-dialog').showModal(); });
@@ -5175,7 +5342,7 @@ async function openArchiveGame(entries, selectedCore, loadId) {
   let games = entries.filter(entry => {
     const extension = entry.name.split('.').pop().toLowerCase();
     return selectedCore
-      ? CORES[extension] === selectedCore || (selectedCore === 'dos' && ['exe', 'com', 'bat'].includes(extension)) || ['bin', 'cue', 'chd', 'iso'].includes(extension)
+      ? CORES[extension] === selectedCore || (selectedCore === 'dos' && ['exe', 'com', 'bat'].includes(extension)) || (selectedCore === 'v86' && ['iso', 'img', 'ima', 'vfd'].includes(extension)) || ['bin', 'cue', 'chd', 'iso'].includes(extension)
       : Boolean(CORES[extension]);
   });
   if (games.some(entry => entry.name.toLowerCase().endsWith('.cue'))) {
@@ -5186,6 +5353,19 @@ async function openArchiveGame(entries, selectedCore, loadId) {
   const entry = games[0];
   const ext = entry.name.split('.').pop().toLowerCase();
   const sys = selectedCore || CORES[ext];
+  if (sys === 'v86') {
+    const blob = await entry.get();
+    if (loadId !== loadSequence) return true;
+    const streamed = canSW() && await streamRomArchive(entries, entry, loadId);
+    if (loadId !== loadSequence) return true;
+    const src = streamed ? streamUrl : createGameObjectURL(blob);
+    html = addCtl(await prepareV86(src, entry.name.split('/').pop(), blob.size || 0, streamed, loadId, entry.name.split('/').pop()), false);
+    if (loadId !== loadSequence) return true;
+    portable = false;
+    msg('Booting ' + entry.name + ' in ' + ENGINE_SYSTEM_LABELS.v86 + '.');
+    if (streamed) showStream(false, html); else show(true);
+    return true;
+  }
   if (sys && canSW()) {
     if (!await streamRomArchive(entries, entry, loadId) || loadId !== loadSequence) return true;
     html = addCtl(await prepareRom(streamUrl, sys, entry.name.split('/').pop(), true, loadId), false);
@@ -5198,7 +5378,7 @@ async function openArchiveGame(entries, selectedCore, loadId) {
   }
   const blob = await entry.get();
   const gameFile = new File([blob], entry.name.split('/').pop(), { type: blob.type || 'application/octet-stream' });
-  await load(gameFile, { ingested: true, systemOverride: sys });
+  await load(gameFile, { ingested: true, systemOverride: sys, record: activeGameRecord });
   return true;
 }
 
@@ -5208,12 +5388,22 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
   const ext = file.name.split('.').pop().toLowerCase();
   let selectedCore = systemOverride || $('core-select').value || CORES[ext] || '';
 
-  if (!selectedCore && ['rgssad', 'rgss3a'].includes(ext)) {
-    throw new Error(desktopRpgMakerMessage);
+  if (!selectedCore && ['rgssad', 'rgss2a', 'rgss3a', 'rpa', 'rpyc', 'xp3', 'pfs'].includes(ext)) {
+    const engineLabel = ['rpa', 'rpyc'].includes(ext) ? "Ren'Py" : ['xp3', 'pfs'].includes(ext) ? 'VN' : 'RPGM';
+    throw new Error('This is a desktop ' + engineLabel + ' archive (.' + ext + '), not a DOS or console ROM. Select the Web/HTML5 export folder or ZIP instead.');
   }
 
-  // Interactive prompt for ambiguous ROM / executable formats instead of dead-end errors
-  if (!selectedCore && ['bin', 'cue', 'chd', 'iso', 'img', 'ccd', 'tap', 'dsk', 'exe', 'com', 'bat'].includes(ext)) {
+  if (!selectedCore && ext === 'exe') {
+    const exeInfo = inspectExeBuffer(await file.slice(0, 32768).arrayBuffer());
+    if (exeInfo.isWindowsPE) {
+      throw new Error(exeInfo.engineName
+        ? file.name + ' is a Windows ' + exeInfo.engineName + ' executable (.exe), not a DOS program. Select its Web/HTML5 export folder or ZIP to play in this browser.'
+        : file.name + ' is a Windows PE executable (.exe), not an MS-DOS program. If it is a VN, Ren\'Py, Unity, RPGM, or Unreal Engine game, open its Web/HTML5 export folder or ZIP instead.');
+    }
+  }
+
+  // Interactive prompt for ambiguous ROM / executable / disk formats instead of dead-end errors
+  if (!selectedCore && ['bin', 'cue', 'chd', 'iso', 'img', 'ima', 'vfd', 'ccd', 'tap', 'dsk', 'exe', 'com', 'bat'].includes(ext)) {
     const chosen = await window.__retrotitlesSetup?.promptSystemChoice?.({
       filename: file.name,
       ext,
@@ -5232,17 +5422,32 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
 
   if (activeReader) activeReader.cancel().catch(() => {});
   const loadId = ++loadSequence;
-  if (!ingested) await window.__retrotitlesIngestFiles([file], { source, onProgress: reportIngestProgress });
+  if (!ingested) {
+    const savedRecords = await window.__retrotitlesIngestFiles([file], { source, onProgress: reportIngestProgress });
+    if (Array.isArray(savedRecords) && savedRecords[0]) {
+      record = savedRecords[0];
+      activeControlScope = 'game:' + record.id;
+      if (selectedCore && record.id && !record.system) {
+        window.__retrotitlesUpdateRecordSystem?.(record.id, selectedCore).catch(() => {});
+      }
+      window.__retrotitlesMarkPlayed?.(record);
+    }
+  }
   if (loadId !== loadSequence) return;
 
+  const isEmulatorCore = Boolean(selectedCore && selectedCore !== 'v86');
   customControlsAvailable = !selectedCore;
-  const titleType = selectedCore ? 'EmulatorJS (' + selectedCore + ')' : ({ zip: 'ZIP archive', rar: 'RAR archive', '7z': '7z archive', html: 'HTML5', htm: 'HTML5', js: 'JavaScript', py: 'Python', swf: 'Flash' })[ext] || 'Local file';
+  let titleType = selectedCore === 'v86'
+    ? ENGINE_SYSTEM_LABELS.v86
+    : selectedCore
+      ? 'EmulatorJS (' + selectedCore + ')'
+      : ({ zip: 'ZIP archive', rar: 'RAR archive', '7z': '7z archive', html: 'HTML5', htm: 'HTML5', js: 'JavaScript', py: 'Python', swf: 'Flash' })[ext] || 'Local file';
 
   cleanupGame();
   activeGameRecord = record;
   $('copy-diagnostic').hidden = true;
-  $('runtime-help').hidden = !Boolean(selectedCore);
-  $('save-manager').hidden = !Boolean(selectedCore && window.indexedDB);
+  $('runtime-help').hidden = !isEmulatorCore;
+  $('save-manager').hidden = !(isEmulatorCore && window.indexedDB);
   $('stage').style.display = 'none';
   resetTouchControls();
   name = titleName;
@@ -5263,17 +5468,33 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       const buf = await readFileBuffer(file, loadId, 'Reading 7z archive');
       const arcEntries = await extract7zEntries(buf, pct => msg('Unpacking 7z archive — ' + pct + '%', true, 'info', { done: pct, total: 100 }), () => loadId !== loadSequence);
       if (loadId !== loadSequence) return;
-      if (await openArchiveGame(arcEntries, selectedCore, loadId)) return;
-      const engine = engineWebExport(arcEntries);
-      const streamIndex = engine?.index || findStreamIndex(arcEntries.map(e => e.name));
+      const arcNames = arcEntries.map(e => e.name);
+      const webEngine = !selectedCore ? inspectWebEngine(arcNames) : null;
+      const desktopEngine = !selectedCore && !webEngine ? inspectDesktopEngine(arcNames) : null;
+      if (desktopEngine) throw new Error(desktopEngine.message);
+      if (isDesktopRpgMaker(arcNames)) throw new Error(desktopRpgMakerMessage);
+      if (webEngine?.system === 'rpgm' && webEngine.missing?.length) {
+        throw new Error((webEngine.fullName || 'RPGM') + ' export is incomplete. Missing: ' + webEngine.missing.join(', '));
+      }
+      if (!webEngine && await openArchiveGame(arcEntries, selectedCore, loadId)) return;
+      const engine = webEngine || engineWebExport(arcEntries);
+      const streamIndex = engine?.index || findStreamIndex(arcNames);
       if (streamIndex && canSW()) {
-        if (await streamFrom(arcEntries, loadId, streamIndex)) { showStream(); return; }
+        if (await streamFrom(arcEntries, loadId, streamIndex)) {
+          if (engine?.system) activeEngineSystem = engine.system;
+          if (engine?.name) {
+            setLoadedTitle(name, engine.name + ' · ' + sizeLabel(file.size));
+            msg('Streaming ' + engine.name + ' build from ' + file.name + '.');
+          }
+          showStream();
+          return;
+        }
       }
       if (!selectedCore) {
         const chosen = await window.__retrotitlesSetup?.promptSystemChoice?.({ filename: file.name, ext: '7z', candidates: AMBIGUOUS_CANDIDATES.zip });
         if (chosen && await openArchiveGame(arcEntries, chosen, loadId)) return;
       }
-      throw new Error('No playable ROM or web build was found inside this 7z archive.');
+      throw new Error('No playable ROM or web build (VN, Ren\'Py, Unity, RPGM, Unreal Engine) was found inside this 7z archive.');
     }
 
     if (ext === 'zip' && !arcadeRomZip) {
@@ -5286,20 +5507,25 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
         return;
       }
       const names = entries.map(entry => entry.name);
-      const rpgProject = inspectRpgMaker(names);
+      const webEngine = inspectWebEngine(names);
+      const desktopEngine = !webEngine ? inspectDesktopEngine(names) : null;
+      if (desktopEngine) throw new Error(desktopEngine.message);
       if (isDesktopRpgMaker(names)) throw new Error(desktopRpgMakerMessage);
-      if (rpgProject?.missing.length) throw new Error(rpgProject.name + ' export incomplete. Missing: ' + rpgProject.missing.join(', '));
+      const rpgProject = inspectRpgMaker(names);
+      if (rpgProject?.missing.length) throw new Error((rpgProject.name || 'RPGM') + ' export incomplete. Missing: ' + rpgProject.missing.join(', '));
       if (rpgProject) {
         const missingScripts = await findMissingRpgMakerScripts(entries, rpgProject.index);
         if (loadId !== loadSequence) return;
         if (missingScripts.length) throw new Error(rpgProject.name + ' missing scripts: ' + missingScripts.join(', '));
-        if (!canSW()) throw new Error('RPG Maker MV/MZ projects require HTTPS or localhost streaming.');
+        if (!canSW()) throw new Error('RPGM projects require HTTPS or localhost streaming.');
         const streamed = await streamFrom(entries, loadId, rpgProject.index);
         if (!streamed || loadId !== loadSequence) return;
-        msg('Streaming ' + rpgProject.name + ' project.');
+        activeEngineSystem = 'rpgm';
+        setLoadedTitle(name, 'RPGM · ' + sizeLabel(file.size));
+        msg('Streaming RPGM project (' + rpgProject.name + ').');
         showStream(); return;
       }
-      if (!findStreamIndex(names) && await openArchiveGame(entries, selectedCore, loadId)) return;
+      if (!webEngine && !findStreamIndex(names) && await openArchiveGame(entries, selectedCore, loadId)) return;
     }
 
     if (archiveZip) {
@@ -5333,9 +5559,24 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
         if (!canSW()) throw new Error(buildName + ' builds require HTTPS/localhost streaming.');
         const streamed = await streamFrom(entries, loadId, streamIndex);
         if (!streamed || loadId !== loadSequence) return;
+        if (engine?.system) activeEngineSystem = engine.system;
+        if (engine?.name) setLoadedTitle(name, engine.name + ' · ' + sizeLabel(file.size));
         msg('Streaming ' + buildName + ' build from ' + file.name + '.');
         showStream(); return;
       }
+    }
+
+    if (selectedCore === 'v86') {
+      const streamed = canSW() && await streamLocalFile(file, loadId);
+      if (loadId !== loadSequence) return;
+      const src = streamed ? streamUrl : createGameObjectURL(file);
+      html = addCtl(await prepareV86(src, file.name, file.size, streamed, loadId, titleName), false);
+      if (loadId !== loadSequence) return;
+      portable = false;
+      setLoadedTitle(name, ENGINE_SYSTEM_LABELS.v86 + ' · ' + sizeLabel(file.size));
+      msg('Booting ' + file.name + ' in ' + ENGINE_SYSTEM_LABELS.v86 + '.');
+      if (streamed) showStream(false, html); else show(true);
+      return;
     }
 
     if (selectedCore && canSW()) {
@@ -5394,18 +5635,21 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       const archiveBuffer = await readFileBuffer(file, loadId, 'Reading RAR archive');
       const rarEntries = await extractRarEntries(archiveBuffer, loadId);
       if (loadId !== loadSequence) return;
-      if (await openArchiveGame(rarEntries, selectedCore, loadId)) return;
       const rarNames = rarEntries.map(entry => entry.name);
+      const rarWebEngine = !selectedCore ? inspectWebEngine(rarNames) : null;
+      const rarDesktopEngine = !selectedCore && !rarWebEngine ? inspectDesktopEngine(rarNames) : null;
+      if (rarDesktopEngine) throw new Error(rarDesktopEngine.message);
       if (isDesktopRpgMaker(rarNames)) throw new Error(desktopRpgMakerMessage);
+      if (!rarWebEngine && await openArchiveGame(rarEntries, selectedCore, loadId)) return;
       const rpgProject = inspectRpgMaker(rarNames);
-      if (rpgProject?.missing.length) throw new Error(rpgProject.name + ' export incomplete. Missing: ' + rpgProject.missing.join(', '));
+      if (rpgProject?.missing.length) throw new Error((rpgProject.name || 'RPGM') + ' export incomplete. Missing: ' + rpgProject.missing.join(', '));
       if (rpgProject) {
         const missingScripts = await findMissingRpgMakerScripts(rarEntries, rpgProject.index);
         if (loadId !== loadSequence) return;
         if (missingScripts.length) throw new Error(rpgProject.name + ' missing scripts: ' + missingScripts.join(', '));
       }
-      const rarEngine = engineWebExport(rarEntries);
-      const rarIndex = rpgProject?.index || rarEngine?.index || findStreamIndex(rarNames);
+      const rarEngine = rarWebEngine || engineWebExport(rarEntries);
+      const rarIndex = rarEngine?.index || rpgProject?.index || findStreamIndex(rarNames);
       if (!rarIndex) {
         msg('No supported ROM or browser build was found in this RAR.', false, 'warn');
         return;
@@ -5415,14 +5659,17 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       if (canSW() && (rpgProject || rarEngine || rarModuleBuild || file.size >= 4 * 1024 * 1024 || isIOSWebKit())) {
         const streamed = await streamFrom(rarEntries, loadId, rarIndex);
         if (!streamed || loadId !== loadSequence) return;
-        msg('Streaming ' + (rpgProject?.name || rarEngine?.name || 'RAR build') + ' from ' + file.name + '.');
+        if (rarEngine?.system) activeEngineSystem = rarEngine.system;
+        const rarName = rarEngine?.name || (rpgProject ? 'RPGM' : 'RAR build');
+        if (rarEngine?.name || rpgProject) setLoadedTitle(name, rarName + ' · ' + sizeLabel(file.size));
+        msg('Streaming ' + rarName + ' from ' + file.name + '.');
         showStream();
         return;
       }
       if (rpgProject || rarEngine || rarModuleBuild) {
         throw new Error(isIOSWebKit()
           ? 'This RAR build requires Service Workers. Open RetroTitles in Safari on iPhone/iPad over HTTPS/localhost.'
-          : (rpgProject?.name || rarEngine?.name || 'JavaScript module') + ' builds require HTTPS/localhost streaming.');
+          : (rarEngine?.name || rpgProject?.name || 'JavaScript module') + ' builds require HTTPS/localhost streaming.');
       }
       const rarFiles = {};
       for (const entry of rarEntries) {
@@ -5434,7 +5681,14 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
     } else if (ext === 'js') {
       loadedHtml = wrapJS(await readFileText(file, loadId, 'Reading JavaScript title'));
     } else if (ext === 'html' || ext === 'htm') {
-      loadedHtml = await inlineLive2dForStandaloneHtml(await readFileText(file, loadId, 'Reading HTML title'));
+      const rawHtml = await readFileText(file, loadId, 'Reading HTML title');
+      const htmlEngine = detectHtmlEngine(rawHtml);
+      if (htmlEngine) {
+        activeEngineSystem = htmlEngine.system;
+        titleType = htmlEngine.name;
+        setLoadedTitle(name, htmlEngine.name + ' · ' + sizeLabel(file.size));
+      }
+      loadedHtml = await inlineLive2dForStandaloneHtml(rawHtml);
     } else if (ext === 'swf') {
       const ruffleUrl = await resolveRuffleUrl();
       if (file.size >= 4 * 1024 * 1024) {
@@ -5449,7 +5703,7 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       loadedHtml = pyPage(await readFileText(file, loadId, 'Reading Python title'), pyUrl);
       open = true;
     } else if (['rpgmvp', 'rpgmvo', 'rpgmvm', 'rpgm'].includes(ext)) {
-      throw new Error('This is a single RPG Maker asset. Drop the full exported web folder or ZIP.');
+      throw new Error('This is a single RPGM asset. Drop the full exported web folder or ZIP.');
     } else if (selectedCore) {
       loadedHtml = await prepareRom(b64(await readFileBuffer(file, loadId, 'Reading ROM')), selectedCore, titleName, false, loadId);
       open = true;
@@ -5486,19 +5740,27 @@ $('fb').onclick = async () => {
     const handle = await window.showDirectoryPicker({ mode: 'read' }), items = await filesFromDirectoryHandle(handle);
     if (!items.length) { msg('The selected folder is empty.'); return; }
     const files = items.map(item => item.file), paths = items.map(item => item.path), loadId = ++loadSequence;
-    await window.__retrotitlesIngestFiles(items, { source: 'file-handle', onProgress: reportIngestProgress });
-    if (loadId === loadSequence) await loadFolder(files, paths, loadId);
+    const saved = await window.__retrotitlesIngestFiles(items, { source: 'file-handle', onProgress: reportIngestProgress });
+    const folderName = (paths[0] || handle.name || '').split('/')[0];
+    const folderRecord = folderName ? { path: folderName, name: folderName } : null;
+    if (folderRecord) window.__retrotitlesMarkPlayed?.(folderRecord);
+    if (loadId === loadSequence) await loadFolder(files, paths, loadId, { record: folderRecord || saved?.[0] || null });
   } catch (error) { if (error.name !== 'AbortError') msg('Could not open folder: ' + error.message, false, 'error'); }
 };
 $('fd').onchange = e => {
   const files = Array.from(e.target.files), paths = files.map(file => file.webkitRelativePath || file.name); e.target.value = '';
   if (!files.length) return;
   if (isIOSWebKit() && files.length > 1 && paths.every(p => !p.includes('/')) && files.some(f => /^index\.html?$/i.test(f.name))) {
-    msg('iOS Files flattened subfolder paths. For multi-folder HTML5 or RPG Maker games on iPhone/iPad, select the .zip archive instead.', false, 'warn');
+    msg('iOS Files flattened subfolder paths. For multi-folder HTML5 or RPGM games on iPhone/iPad, select the .zip archive instead.', false, 'warn');
   }
   const loadId = ++loadSequence;
   window.__retrotitlesIngestFiles(files, { source: 'folder', onProgress: reportIngestProgress })
-    .then(() => { if (loadId === loadSequence) loadFolder(files, paths, loadId); })
+    .then(() => {
+      const folderName = (paths[0] || '').split('/')[0];
+      const folderRecord = folderName ? { path: folderName, name: folderName } : null;
+      if (folderRecord) window.__retrotitlesMarkPlayed?.(folderRecord);
+      if (loadId === loadSequence) loadFolder(files, paths, loadId, { record: folderRecord });
+    })
     .catch(error => msg('Could not add folder files: ' + error.message, false, 'error'));
 };
 
@@ -5515,7 +5777,10 @@ $('drop').ondrop = async e => {
       if (paths.some(path => path.includes('/'))) {
         const loadId = ++loadSequence;
         await window.__retrotitlesIngestFiles(items, { source: 'drag-drop', onProgress: reportIngestProgress });
-        if (loadId === loadSequence) await loadFolder(files, paths, loadId);
+        const folderName = (paths[0] || '').split('/')[0];
+        const folderRecord = folderName ? { path: folderName, name: folderName } : null;
+        if (folderRecord) window.__retrotitlesMarkPlayed?.(folderRecord);
+        if (loadId === loadSequence) await loadFolder(files, paths, loadId, { record: folderRecord });
       } else {
         await window.__retrotitlesIngestFiles(items, { source: 'drag-drop', onProgress: reportIngestProgress });
         const cueFile = files.find(f => /\.cue$/i.test(f.name));
@@ -5528,7 +5793,10 @@ $('drop').ondrop = async e => {
     if (paths[0] && paths[0].includes('/')) {
       const loadId = ++loadSequence;
       await window.__retrotitlesIngestFiles(items, { source: 'drag-drop', onProgress: reportIngestProgress });
-      if (loadId === loadSequence) await loadFolder(files, paths, loadId);
+      const folderName = (paths[0] || '').split('/')[0];
+      const folderRecord = folderName ? { path: folderName, name: folderName } : null;
+      if (folderRecord) window.__retrotitlesMarkPlayed?.(folderRecord);
+      if (loadId === loadSequence) await loadFolder(files, paths, loadId, { record: folderRecord });
     } else {
       await load(file, { source: 'drag-drop' });
     }

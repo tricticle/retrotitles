@@ -37,7 +37,9 @@ function verifyStaticAndRuntimeAssets() {
     'runtime/emulatorjs/data/compression/extract7z.js',
     'runtime/emulatorjs/data/cores/snes9x-wasm.data', 'runtime/emulatorjs/data/cores/mgba-wasm.data',
     'runtime/emulatorjs/data/cores/pcsx_rearmed-wasm.data', 'runtime/emulatorjs/data/cores/ppsspp-thread-wasm.data',
-    'runtime/emulatorjs/data/cores/dosbox_pure-thread-wasm.data'
+    'runtime/emulatorjs/data/cores/dosbox_pure-thread-wasm.data',
+    'runtime/v86/libv86.js', 'runtime/v86/v86.wasm', 'runtime/v86/v86-fallback.wasm',
+    'runtime/v86/seabios.bin', 'runtime/v86/vgabios.bin'
   ];
 
   for (const rel of requiredFiles) {
@@ -114,7 +116,8 @@ async function verifyServerEndpoints() {
       ['/runtime/pyodide/pyodide.asm.wasm', 'application/wasm'],
       ['/runtime/emulatorjs/data/cores/snes9x-wasm.data', 'application/octet-stream'],
       ['/runtime/audio/ogg-vorbis-decoder.min.js', 'text/javascript'],
-      ['/runtime/live2d/live2dcubismcore.min.js', 'text/javascript']
+      ['/runtime/live2d/live2dcubismcore.min.js', 'text/javascript'],
+      ['/runtime/v86/libv86.js', 'text/javascript']
     ];
     for (const [reqPath, expectedMime] of runtimeProbes) {
       const res = await fetch(`${baseUrl}${reqPath}`);
@@ -198,6 +201,15 @@ function verifyCrossPlatformEngines() {
     assert.equal(comp.inspectGodotWeb(['index.html', 'game.pck', 'game.wasm'])?.name, 'Godot Web');
     assert.equal(comp.detectLive2dMarkers(['char/model.moc3', 'char/model.model3.json']).cubism4, true);
     assert.equal(comp.detectLive2dMarkers(['char/model.moc', 'char/model.model.json']).cubism2, true);
+    assert.equal(comp.inspectWebEngine(['Game/index.html', 'Game/Build/Game.loader.js', 'Game/Build/Game.wasm'])?.name, 'Unity');
+    assert.equal(comp.inspectWebEngine(['VN/renpy.html', 'VN/renpy.wasm', 'VN/renpy.js'])?.name, "Ren'Py");
+    assert.equal(comp.inspectWebEngine(['UE/MyGame-HTML5-Shipping.html', 'UE/UE4Game.js', 'UE/UE4Game.wasm'])?.name, 'Unreal Engine');
+    assert.equal(comp.inspectWebEngine(['Story/index.html', 'Story/tyrano/tyrano.js'])?.name, 'VN');
+    assert.equal(comp.inspectWebEngine(['RPG/www/index.html', 'RPG/www/data/System.json', 'RPG/www/js/rpg_core.js'])?.name, 'RPGM');
+    assert.equal(comp.inspectDesktopEngine(['MyUnityGame/Game.exe', 'MyUnityGame/UnityPlayer.dll'])?.name, 'Unity');
+    assert.equal(comp.inspectDesktopEngine(['MyRenpy/Game.exe', 'MyRenpy/renpy/common/00action.rpy'])?.name, "Ren'Py");
+    assert.equal(comp.inspectDesktopEngine(['MyUnreal/Game-Win64-Shipping.exe', 'MyUnreal/Engine/Binaries/Win64/x.dll'])?.name, 'Unreal Engine');
+    assert.equal(comp.inspectDesktopEngine(['MyVN/Game.exe', 'MyVN/data.xp3'])?.name, 'VN');
 
     const cm = win.__retrotitlesControls;
     const p1 = cm.resolvePlayerMapping({}, 'snes', 'snes', 0);

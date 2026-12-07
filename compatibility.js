@@ -109,11 +109,13 @@
   }
 
   function isDesktopRpgMaker(names) {
-    const hasDesktopRuntime = names.some(name => {
-      const path = norm(name);
-      return /(^|\/)(game\.ini|game\.rgssad|game\.rgss3a)$/i.test(path) || /\.(rgssad|rgss3a)$/i.test(path);
-    });
-    return hasDesktopRuntime && !findRpgMakerIndex(names);
+    const clean = names.map(norm).filter(Boolean);
+    const hasDesktopRuntime = clean.some(path =>
+      /(^|\/)(game\.ini|game\.rgssad|game\.rgss2a|game\.rgss3a|rpg_rt\.exe|rpg_rt\.ldb|rpg_rt\.lmt)$/i.test(path)
+      || /\.(rgssad|rgss2a|rgss3a|rxdata|rvdata|rvdata2|lmu)$/i.test(path)
+      || /(^|\/)rgss\d+\.dll$/i.test(path)
+    );
+    return hasDesktopRuntime && !findRpgMakerIndex(clean);
   }
 
   function inspectGodotWeb(names) {
@@ -125,15 +127,189 @@
     const matchIndex = indexes.find(idx => idx.startsWith(dir)) || indexes[0];
     const hasWasm = clean.some(name => /\.wasm$/i.test(name));
     if (!hasWasm) return null;
-    return { name: 'Godot Web', index: matchIndex };
+    return { system: 'godot', name: 'Godot Web', index: matchIndex };
+  }
+
+  function pickHtmlForAsset(clean, assetPath = '', preferredNames = []) {
+    const htmls = clean.filter(name => /\.html?$/i.test(name) && !/(?:^|\/)(?:404|readme|license|changelog)\.html?$/i.test(name));
+    if (!htmls.length) return '';
+    const dir = assetPath && assetPath.includes('/') ? assetPath.slice(0, assetPath.lastIndexOf('/') + 1).toLowerCase() : '';
+    const parentDir = dir && dir.slice(0, -1).includes('/') ? dir.slice(0, dir.slice(0, -1).lastIndexOf('/') + 1) : '';
+    const score = file => {
+      const lower = file.toLowerCase();
+      const base = lower.slice(lower.lastIndexOf('/') + 1);
+      const depth = file.split('/').length;
+      let s = depth * 10;
+      if (dir && lower.startsWith(dir)) s -= 40;
+      else if (parentDir && lower.startsWith(parentDir)) s -= 25;
+      if (preferredNames.some(rx => rx.test(base))) s -= 15;
+      if (/^index\.html?$/.test(base)) s -= 12;
+      return s;
+    };
+    return htmls.slice().sort((a, b) => score(a) - score(b) || a.length - b.length)[0] || '';
+  }
+
+  function inspectWebEngine(names, extraTexts = []) {
+    const clean = names.map(norm).filter(Boolean);
+    const rpg = inspectRpgMaker(clean);
+    if (rpg && !rpg.missing.length) {
+      return { system: 'rpgm', name: 'RPGM', fullName: rpg.name, index: rpg.index };
+    }
+
+    const renpyAsset = clean.find(name => /(?:^|\/)(?:renpy\.wasm|renpy\.js|renpy-pre\.js|renpy\.data)$/i.test(name))
+      || (clean.some(name => /(?:^|\/)game\.zip$/i.test(name)) && clean.some(name => /renpy/i.test(name)));
+    if (renpyAsset) {
+      const index = pickHtmlForAsset(clean, typeof renpyAsset === 'string' ? renpyAsset : '', [/^index\.html?$/i, /^renpy\.html?$/i]);
+      if (index) return { system: 'renpy', name: "Ren'Py", index };
+    }
+
+    const unityLoader = clean.find(name => /(?:^|\/)(?:[^/]+\.loader\.js|unityloader\.js|unityconfig\.js)$/i.test(name))
+      || (clean.some(name => /(?:^|\/)build\/.+\.framework\.js(?:\.(?:br|gz))?$/i.test(name)) && clean.some(name => /\.wasm(?:\.(?:br|gz))?$/i.test(name)));
+    if (unityLoader) {
+      const index = pickHtmlForAsset(clean, typeof unityLoader === 'string' ? unityLoader : '', [/^index\.html?$/i]);
+      if (index) return { system: 'unity', name: 'Unity', index };
+    }
+
+    const unrealAsset = clean.find(name => /(?:^|\/)(?:ue4game[^/]*\.(?:js|wasm)|unreal[^/]*\.(?:js|wasm)|[^/]+-html5-shipping\.(?:html?|js|wasm)|[^/]+\.ue4\.js)$/i.test(name));
+    if (unrealAsset) {
+      const index = pickHtmlForAsset(clean, typeof unrealAsset === 'string' ? unrealAsset : '', [/-html5-shipping\.html?$/i, /^index\.html?$/i]);
+      if (index) return { system: 'unreal', name: 'Unreal Engine', index };
+    }
+
+    const godot = inspectGodotWeb(clean);
+    if (godot) return godot;
+
+    const wasm = clean.find(name => /\.wasm(?:\.(?:br|gz))?$/i.test(name));
+    const hasPakOrData = clean.some(name => /\.(?:pak|data)(?:\.(?:br|gz))?$/i.test(name));
+    if (wasm && hasPakOrData) {
+      const index = pickHtmlForAsset(clean, wasm, [/^index\.html?$/i]);
+      if (index) return { system: 'unreal', name: 'Unreal Engine', index };
+    }
+
+    const vnAsset = clean.find(name =>
+      /(?:^|\/)(?:tyrano\/|data\/scenario\/|game\/scene\/|engine\/core\/monogatari|monogatari\.js|tyrano\.js|vn\.js)/i.test(name)
+    );
+    const live2d = detectLive2dMarkers(clean, extraTexts);
+    if (vnAsset || live2d.needed) {
+      const index = pickHtmlForAsset(clean, typeof vnAsset === 'string' ? vnAsset : '', [/^index\.html?$/i]);
+      if (index) return { system: 'vn', name: 'VN', index };
+    }
+
+    if (rpg && rpg.index && clean.some(name => norm(name).toLowerCase() === rpg.index.toLowerCase())) {
+      return { system: 'rpgm', name: 'RPGM', fullName: rpg.name, index: rpg.index, missing: rpg.missing };
+    }
+    return null;
+  }
+
+  function inspectDesktopEngine(names) {
+    const clean = names.map(norm).filter(Boolean);
+    if (inspectWebEngine(clean)) return null;
+
+    if (isDesktopRpgMaker(clean) || (clean.some(path => /(^|\/)nw(?:_elf)?\.dll$/i.test(path)) && clean.some(path => /(^|\/)(game\.exe|package\.json)$/i.test(path)))) {
+      return {
+        system: 'rpgm',
+        name: 'RPGM',
+        message: 'Detected a desktop RPGM build (not DOS). Use an RPG Maker MV/MZ browser/Web export (with index.html, data/System.json, and js/rpg_core.js or js/rmmz_core.js) to play in this browser.'
+      };
+    }
+
+    const isRenpy = clean.some(path =>
+      /(^|\/)renpy\//i.test(path) || /(^|\/)lib\/py(?:thon)?[\d.]*\//i.test(path) || /\.(?:rpa|rpyc)$/i.test(path)
+    );
+    if (isRenpy) {
+      return {
+        system: 'renpy',
+        name: "Ren'Py",
+        message: "Detected a desktop Ren'Py build (not DOS). Export the game as Ren'Py Web (HTML5) to run it in this browser."
+      };
+    }
+
+    const isUnity = clean.some(path =>
+      /(^|\/)unityplayer\.dll$/i.test(path)
+      || /(^|\/)unitycrashhandler(?:32|64)?\.exe$/i.test(path)
+      || /_data\/(?:managed\/assembly-csharp\.dll|globalgamemanagers|level\d+|sharedassets\d+\.assets)/i.test(path)
+      || /(^|\/)gameassembly\.dll$/i.test(path)
+    );
+    if (isUnity) {
+      return {
+        system: 'unity',
+        name: 'Unity',
+        message: 'Detected a desktop Unity build (not DOS). Choose a Unity WebGL export (folder or ZIP with index.html and .loader.js) to run it in this browser.'
+      };
+    }
+
+    const isUnreal = clean.some(path =>
+      /(^|\/)engine\/binaries\//i.test(path)
+      || /(^|\/)content\/paks\/[^/]+\.pak$/i.test(path)
+      || /-(?:win64|win32)-shipping\.exe$/i.test(path)
+      || /(^|\/)ue[45]game[^/]*\.exe$/i.test(path)
+    );
+    if (isUnreal) {
+      return {
+        system: 'unreal',
+        name: 'Unreal Engine',
+        message: 'Detected a desktop Unreal Engine build (not DOS). Choose an Unreal HTML5/Web export to run it in this browser.'
+      };
+    }
+
+    const isVn = clean.some(path =>
+      /\.(?:xp3|pfs|ypf|nsa|sar)$/i.test(path)
+      || /(^|\/)(?:nscript\.dat|arc\.nsa|bgi\.gdb|krkr[^/]*\.exe|resources\/app\.asar)$/i.test(path)
+    );
+    if (isVn) {
+      return {
+        system: 'vn',
+        name: 'VN',
+        message: 'Detected a desktop Visual Novel (VN) build (not DOS). Choose a Web/HTML5 VN export to run it in this browser.'
+      };
+    }
+    return null;
+  }
+
+  function detectHtmlEngine(rawHtml = '') {
+    const text = String(rawHtml || '').slice(0, 64000);
+    if (!text) return null;
+    if (/createUnityInstance|UnityLoader|unity-canvas|UnityProgress/i.test(text)) return { system: 'unity', name: 'Unity' };
+    if (/renpy-pre|renpy\.wasm|id=["']presplash|RenPy/i.test(text)) return { system: 'renpy', name: "Ren'Py" };
+    if (/rpg_core|rmmz_core|RPG\s*Maker/i.test(text)) return { system: 'rpgm', name: 'RPGM' };
+    if (/UE4Game|Unreal\s*Engine|HTML5-Shipping|\.UE4\.js/i.test(text)) return { system: 'unreal', name: 'Unreal Engine' };
+    if (/<tw-storydata|SugarCube|Harlowe|tyrano|monogatari|WebGAL|Live2D/i.test(text)) return { system: 'vn', name: 'VN' };
+    return null;
+  }
+
+  function inspectExeBuffer(buffer) {
+    if (!buffer || buffer.byteLength < 64) return { isWindowsPE: false, engineName: '' };
+    const view = new Uint8Array(buffer);
+    if (view[0] !== 0x4D || view[1] !== 0x5A) return { isWindowsPE: false, engineName: '' };
+    const dv = new DataView(view.buffer, view.byteOffset, view.byteLength);
+    const lfanew = dv.getUint32(0x3C, true);
+    const isWindowsPE = lfanew >= 64 && lfanew + 4 <= view.byteLength
+      && view[lfanew] === 0x50 && view[lfanew + 1] === 0x45 && view[lfanew + 2] === 0x00 && view[lfanew + 3] === 0x00;
+    if (!isWindowsPE) return { isWindowsPE: false, engineName: '' };
+    let ascii = '';
+    const scanLen = Math.min(view.byteLength, 32768);
+    for (let i = 0; i < scanLen; i++) {
+      const c = view[i];
+      ascii += (c >= 32 && c < 127) ? String.fromCharCode(c) : ' ';
+    }
+    let engineName = '';
+    if (/UnityPlayer|UnityEngine/i.test(ascii)) engineName = 'Unity';
+    else if (/UnrealEngine|UE4Game|UE5Game/i.test(ascii)) engineName = 'Unreal Engine';
+    else if (/Ren'?Py/i.test(ascii)) engineName = "Ren'Py";
+    else if (/RGSS\d|RPG_RT|RPG\s*Maker/i.test(ascii)) engineName = 'RPGM';
+    else if (/Tyrano|KiriKiri|KRKR|Visual\s*Novel/i.test(ascii)) engineName = 'VN';
+    return { isWindowsPE: true, engineName };
   }
 
   function findStreamIndex(names) {
     const normalized = names.map(norm);
-    return findRpgMakerIndex(normalized)
-      || inspectGodotWeb(normalized)?.index
-      || normalized.filter(name => /(^|\/)index\.html?$/i.test(name)).sort((a, b) => a.split('/').length - b.split('/').length)[0]
-      || '';
+    const webEngine = inspectWebEngine(normalized);
+    if (webEngine && !webEngine.missing?.length && webEngine.index) return webEngine.index;
+    const indexHtml = normalized.filter(name => /(^|\/)index\.html?$/i.test(name)).sort((a, b) => a.split('/').length - b.split('/').length)[0];
+    if (indexHtml) return indexHtml;
+    const shallowHtml = normalized.filter(name => /\.html?$/i.test(name) && !/(?:^|\/)(?:404|readme|license|changelog)\.html?$/i.test(name))
+      .sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0];
+    return shallowHtml || '';
   }
 
   async function findMissingRpgMakerScripts(entries, index) {
@@ -286,6 +462,10 @@
     findRpgMakerIndex,
     isDesktopRpgMaker,
     inspectGodotWeb,
+    inspectWebEngine,
+    inspectDesktopEngine,
+    detectHtmlEngine,
+    inspectExeBuffer,
     findStreamIndex,
     findMissingRpgMakerScripts,
     resolveLive2dRuntimePath,
