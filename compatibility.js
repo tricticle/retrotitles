@@ -204,8 +204,9 @@
   function inspectDesktopEngine(names) {
     const clean = names.map(norm).filter(Boolean);
     if (inspectWebEngine(clean)) return null;
+    const hasHtmlIndex = Boolean(findStreamIndex(clean));
 
-    if (isDesktopRpgMaker(clean) || (clean.some(path => /(^|\/)nw(?:_elf)?\.dll$/i.test(path)) && clean.some(path => /(^|\/)(game\.exe|package\.json)$/i.test(path)))) {
+    if (isDesktopRpgMaker(clean) || (!hasHtmlIndex && clean.some(path => /(^|\/)nw(?:_elf)?\.dll$/i.test(path)) && clean.some(path => /(^|\/)(game\.exe|package\.json)$/i.test(path)))) {
       return {
         system: 'rpgm',
         name: 'RPGM',
@@ -213,22 +214,22 @@
       };
     }
 
-    const isRenpy = clean.some(path =>
-      /(^|\/)renpy\//i.test(path) || /(^|\/)lib\/py(?:thon)?[\d.]*\//i.test(path) || /\.(?:rpa|rpyc)$/i.test(path)
+    const isRenpy = !hasHtmlIndex && clean.some(path =>
+      /(^|\/)renpy\//i.test(path) || /(^|\/)lib\/py(?:thon)?[\d.]*\//i.test(path) || /\.(?:rpa|rpyc)$/i.test(path) || /(?:^|\/)game\/[^/]+\.rpy$/i.test(path)
     );
     if (isRenpy) {
       return {
         system: 'renpy',
         name: "Ren'Py",
-        message: "Detected a desktop Ren'Py build (not DOS). Export the game as Ren'Py Web (HTML5) to run it in this browser."
+        message: "Detected a desktop Ren'Py build (not DOS). Export the game as Ren'Py Web (HTML5) or include its game/*.rpy / .rpyc / .rpa files to run it in this browser."
       };
     }
 
     const isUnity = clean.some(path =>
       /(^|\/)unityplayer\.dll$/i.test(path)
       || /(^|\/)unitycrashhandler(?:32|64)?\.exe$/i.test(path)
-      || /_data\/(?:managed\/assembly-csharp\.dll|globalgamemanagers|level\d+|sharedassets\d+\.assets)/i.test(path)
-      || /(^|\/)gameassembly\.dll$/i.test(path)
+      || /_data\/(?:managed\/assembly-csharp\.dll|globalgamemanagers|level\d+|sharedassets\d+\.assets|data\.unity3d)/i.test(path)
+      || /(^|\/)(?:gameassembly\.dll|monobleedingedge\/)/i.test(path)
     );
     if (isUnity) {
       return {
@@ -252,9 +253,9 @@
       };
     }
 
-    const isVn = clean.some(path =>
-      /\.(?:xp3|pfs|ypf|nsa|sar)$/i.test(path)
-      || /(^|\/)(?:nscript\.dat|arc\.nsa|bgi\.gdb|krkr[^/]*\.exe|resources\/app\.asar)$/i.test(path)
+    const isVn = !hasHtmlIndex && clean.some(path =>
+      /\.(?:xp3|pfs|ypf|nsa|sar|asar)$/i.test(path)
+      || /(^|\/)(?:nscript\.dat|arc\.nsa|bgi\.gdb|krkr[^/]*\.exe|resources\/app\.asar|package\.nw)$/i.test(path)
     );
     if (isVn) {
       return {
@@ -287,17 +288,17 @@
       && view[lfanew] === 0x50 && view[lfanew + 1] === 0x45 && view[lfanew + 2] === 0x00 && view[lfanew + 3] === 0x00;
     if (!isWindowsPE) return { isWindowsPE: false, engineName: '' };
     let ascii = '';
-    const scanLen = Math.min(view.byteLength, 32768);
+    const scanLen = Math.min(view.byteLength, 262144);
     for (let i = 0; i < scanLen; i++) {
       const c = view[i];
       ascii += (c >= 32 && c < 127) ? String.fromCharCode(c) : ' ';
     }
     let engineName = '';
-    if (/UnityPlayer|UnityEngine/i.test(ascii)) engineName = 'Unity';
+    if (/UnityPlayer|UnityEngine|il2cpp/i.test(ascii)) engineName = 'Unity';
     else if (/UnrealEngine|UE4Game|UE5Game/i.test(ascii)) engineName = 'Unreal Engine';
-    else if (/Ren'?Py/i.test(ascii)) engineName = "Ren'Py";
-    else if (/RGSS\d|RPG_RT|RPG\s*Maker/i.test(ascii)) engineName = 'RPGM';
-    else if (/Tyrano|KiriKiri|KRKR|Visual\s*Novel/i.test(ascii)) engineName = 'VN';
+    else if (/Ren'?Py|_renpy/i.test(ascii)) engineName = "Ren'Py";
+    else if (/RGSS\d|RPG_RT|RPG\s*Maker|nw_elf|nw\.dll/i.test(ascii)) engineName = 'RPGM';
+    else if (/Tyrano|WebGAL|KiriKiri|KRKR|Artemis|NScripter|Electron|Visual\s*Novel/i.test(ascii)) engineName = 'VN';
     return { isWindowsPE: true, engineName };
   }
 

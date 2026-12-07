@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "PORT=3000 node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check icons.js && node --check compatibility.js && node --check upscaler.js && node --check setup-manager.js && node --check controls-manager.js && node --check file-manager.js && node --check save-manager.js && node --check backup-manager.js && node --check launcher.js && node --check pwa.js && node --check sw.js && node --check scripts/verify-production.mjs && node --check scripts/browser-smoke.mjs",
-    "lint": "node --check server.js && node --check icons.js && node --check compatibility.js && node --check upscaler.js && node --check setup-manager.js && node --check controls-manager.js && node --check file-manager.js && node --check save-manager.js && node --check backup-manager.js && node --check launcher.js && node --check pwa.js && node --check sw.js && node --check scripts/verify-production.mjs && node --check scripts/browser-smoke.mjs",
+    "build": "node --check server.js && node --check icons.js && node --check compatibility.js && node --check desktop-runner.js && node --check upscaler.js && node --check setup-manager.js && node --check controls-manager.js && node --check file-manager.js && node --check save-manager.js && node --check backup-manager.js && node --check launcher.js && node --check pwa.js && node --check sw.js && node --check scripts/verify-production.mjs && node --check scripts/browser-smoke.mjs",
+    "lint": "node --check server.js && node --check icons.js && node --check compatibility.js && node --check desktop-runner.js && node --check upscaler.js && node --check setup-manager.js && node --check controls-manager.js && node --check file-manager.js && node --check save-manager.js && node --check backup-manager.js && node --check launcher.js && node --check pwa.js && node --check sw.js && node --check scripts/verify-production.mjs && node --check scripts/browser-smoke.mjs",
     "test": "node scripts/verify-production.mjs"
   },
   "dependencies": {

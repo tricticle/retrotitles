@@ -17,6 +17,7 @@ const {
   filesFromDrop,
   filesFromDirectoryHandle
 } = window.__retrotitlesCompatibility;
+const getDesktopRunner = () => window.__retrotitlesDesktopRunner || null;
 
 const isIOSWebKit = () => Boolean((navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /iPad|iPhone|iPod/i.test(navigator.userAgent || ''));
 const isSafariWebKit = () => {
@@ -3228,7 +3229,12 @@ const addCtl = (h, includeControls = true, controlScope = 'default', fallbackSco
   const captureDefault = true;
   const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
   const engineHint = activeEngineSystem || '';
-  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');(' + MOBILE_ENGINE_BRIDGE_FN.toString() + ')(' + JSON.stringify(engineHint) + ');</script>';
+  const DR = getDesktopRunner();
+  const streamScope = providerId || controlScope || 'default';
+  const nodeShimScript = includeControls && DR?.DESKTOP_NODE_SHIM_FN
+    ? ';(' + DR.DESKTOP_NODE_SHIM_FN.toString() + ')(' + JSON.stringify(streamScope) + ')'
+    : '';
+  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');(' + MOBILE_ENGINE_BRIDGE_FN.toString() + ')(' + JSON.stringify(engineHint) + ')' + nodeShimScript + ';</script>';
   const CM = window.__retrotitlesControls;
   const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
   const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 };
@@ -4802,11 +4808,32 @@ async function loadFolder(files, paths = [], requestedLoadId = 0, { record = nul
   setPlayLoading(true, { title: folderName, meta: files.length + ' files · Folder build', status: 'Checking ' + files.length + ' folder files…' });
   msg('Checking ' + files.length + ' folder files…', true);
   try {
-    const entries = files.map((f, index) => ({ name: paths[index] || f.webkitRelativePath || f.name, get: async () => f }));
+    const rawEntries = files.map((f, index) => ({ name: paths[index] || f.webkitRelativePath || f.name, get: async () => f }));
+    const DR = getDesktopRunner();
+    const expanded = DR
+      ? await DR.expandDesktopContainers(rawEntries, { ensureJSZip, onProgress: text => msg(text, true) })
+      : { entries: rawEntries, unpackedContainers: [], exeInspections: [] };
+    if (loadId !== loadSequence) return;
+    const entries = expanded.entries;
     const names = entries.map(entry => entry.name);
     const webEngine = inspectWebEngine(names);
     if (webEngine?.system === 'rpgm' && webEngine.missing?.length) {
       throw new Error((webEngine.fullName || 'RPGM') + ' export is incomplete. Missing: ' + webEngine.missing.join(', '));
+    }
+    if (!webEngine && DR?.hasRenpyDesktopProject(names)) {
+      if (!canSW()) {
+        throw new Error(isIOSWebKit()
+          ? 'Desktop Ren\'Py streaming needs Service Workers. On iPhone/iPad, open RetroTitles in Safari over HTTPS/localhost.'
+          : 'Desktop Ren\'Py streaming needs HTTPS or localhost.');
+      }
+      const renpyPkg = DR.prepareRenpyDesktopEntries(entries, folderName);
+      activeEngineSystem = 'renpy';
+      const streamed = await streamFrom(renpyPkg.entries, loadId, renpyPkg.index);
+      if (!streamed || loadId !== loadSequence) return;
+      setLoadedTitle(name, "Ren'Py · " + renpyPkg.entries.length + ' files');
+      msg("Running desktop Ren'Py script (" + folderName + ').');
+      showStream();
+      return;
     }
     const desktopEngine = !webEngine ? inspectDesktopEngine(names) : null;
     if (desktopEngine) throw new Error(desktopEngine.message);
@@ -4826,11 +4853,11 @@ async function loadFolder(files, paths = [], requestedLoadId = 0, { record = nul
       const dosExec = entries.find(e => /\.(exe|com|bat|conf)$/i.test(e.name));
       if (dosExec && /\.exe$/i.test(dosExec.name)) {
         const execFile = await dosExec.get();
-        const exeInfo = inspectExeBuffer(await execFile.slice(0, 32768).arrayBuffer());
+        const exeInfo = DR ? await DR.inspectExePayload(execFile) : inspectExeBuffer(await execFile.slice(0, 262144).arrayBuffer());
         if (exeInfo.isWindowsPE) {
           throw new Error(exeInfo.engineName
-            ? dosExec.name + ' is a Windows ' + exeInfo.engineName + ' build, not a DOS program. Select a Web/HTML5 export folder or ZIP instead.'
-            : dosExec.name + ' is a Windows PE executable, not a DOS program. For VN, Ren\'Py, Unity, RPGM, or Unreal Engine titles, select the Web/HTML5 export.');
+            ? dosExec.name + ' is a native Windows ' + exeInfo.engineName + ' (' + (exeInfo.arch || 'PE') + ') binary, not a DOS program. Select a Web/HTML5 export or full unpacked folder (www/, package.nw, app.asar, or game/*.rpy).'
+            : dosExec.name + ' is a Windows PE executable, not a DOS program. For VN, Ren\'Py, Unity, RPGM, or Unreal Engine titles, open its Web/HTML5 export or unpacked folder.');
         }
       }
       if (romEntry || dosExec) {
@@ -4870,10 +4897,10 @@ async function loadFolder(files, paths = [], requestedLoadId = 0, { record = nul
     if (!streamed || loadId !== loadSequence) return;
     const engineTitle = webEngine?.name || (rpgProject ? 'RPGM' : '');
     if (engineTitle) {
-      setLoadedTitle(name, engineTitle + ' · ' + files.length + ' files');
-      msg('Streaming ' + engineTitle + ' (' + files.length + ' files).');
+      setLoadedTitle(name, engineTitle + ' · ' + entries.length + ' files');
+      msg('Streaming ' + engineTitle + ' (' + entries.length + ' files).');
     } else {
-      msg('Streaming folder (' + files.length + ' files).');
+      msg('Streaming folder (' + entries.length + ' files).');
     }
     showStream();
   } catch (e) { if (loadId === loadSequence) msg(e.message, false, 'error'); }
@@ -5549,22 +5576,35 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
   const ext = file.name.split('.').pop().toLowerCase();
   let selectedCore = systemOverride || $('core-select').value || CORES[ext] || '';
 
-  if (!selectedCore && ['rgssad', 'rgss2a', 'rgss3a', 'rpa', 'rpyc', 'xp3', 'pfs'].includes(ext)) {
-    const engineLabel = ['rpa', 'rpyc'].includes(ext) ? "Ren'Py" : ['xp3', 'pfs'].includes(ext) ? 'VN' : 'RPGM';
-    throw new Error('This is a desktop ' + engineLabel + ' archive (.' + ext + '), not a DOS or console ROM. Select the Web/HTML5 export folder or ZIP instead.');
+  const DR = getDesktopRunner();
+  let exeOverlayInfo = null;
+
+  if (!selectedCore && ['rgssad', 'rgss2a', 'rgss3a', 'rpyc', 'xp3', 'pfs'].includes(ext)) {
+    const engineLabel = ext === 'rpyc' ? "Ren'Py" : ['xp3', 'pfs'].includes(ext) ? 'VN' : 'RPGM';
+    throw new Error(ext === 'rpyc'
+      ? 'Select the full Ren\'Py game folder (or ZIP containing game/*.rpyc and assets) so scripts and images run together.'
+      : 'This is a desktop ' + engineLabel + ' archive (.' + ext + '). Open the full unpacked game folder or Web/HTML5 export instead.');
   }
 
   if (!selectedCore && ext === 'exe') {
-    const exeInfo = inspectExeBuffer(await file.slice(0, 32768).arrayBuffer());
+    const exeInfo = DR ? await DR.inspectExePayload(file) : inspectExeBuffer(await file.slice(0, 262144).arrayBuffer());
     if (exeInfo.isWindowsPE) {
-      throw new Error(exeInfo.engineName
-        ? file.name + ' is a Windows ' + exeInfo.engineName + ' executable (.exe), not a DOS program. Select its Web/HTML5 export folder or ZIP to play in this browser.'
-        : file.name + ' is a Windows PE executable (.exe), not an MS-DOS program. If it is a VN, Ren\'Py, Unity, RPGM, or Unreal Engine game, open its Web/HTML5 export folder or ZIP instead.');
+      if (exeInfo.embeddedZipOffset >= 0) {
+        exeOverlayInfo = exeInfo;
+      } else if (exeInfo.engineName === "Ren'Py") {
+        throw new Error(file.name + ' is a Windows Ren\'Py launcher (' + (exeInfo.arch || 'PE') + '). Open the full game folder (with game/*.rpa or *.rpy/*.rpyc) or Web/HTML5 export.');
+      } else if (exeInfo.engineName === 'RPGM' || exeInfo.engineName === 'VN') {
+        throw new Error(file.name + ' is a Windows ' + exeInfo.engineName + ' launcher (' + (exeInfo.arch || 'PE') + ') without an embedded bundle. Open the full game folder (containing www/, package.nw, or resources/app.asar).');
+      } else {
+        throw new Error(exeInfo.engineName
+          ? file.name + ' is a native compiled Windows ' + exeInfo.engineName + ' (' + (exeInfo.arch || 'PE') + ') executable, not a DOS program. Select its WebGL/HTML5 export folder or ZIP to run locally in this browser.'
+          : file.name + ' is a Windows PE executable, not an MS-DOS program. For VN, Ren\'Py, Unity, RPGM, or Unreal Engine titles, open the full game folder (www/, package.nw, app.asar, game/) or Web/HTML5 export.');
+      }
     }
   }
 
   // Interactive prompt for ambiguous ROM / executable / disk formats instead of dead-end errors
-  if (!selectedCore && ['bin', 'cue', 'chd', 'iso', 'img', 'ima', 'vfd', 'ccd', 'tap', 'dsk', 'exe', 'com', 'bat'].includes(ext)) {
+  if (!selectedCore && !exeOverlayInfo && ['bin', 'cue', 'chd', 'iso', 'img', 'ima', 'vfd', 'ccd', 'tap', 'dsk', 'exe', 'com', 'bat'].includes(ext)) {
     const chosen = await window.__retrotitlesSetup?.promptSystemChoice?.({
       filename: file.name,
       ext,
@@ -5602,7 +5642,9 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
     ? ENGINE_SYSTEM_LABELS.v86
     : selectedCore
       ? 'EmulatorJS (' + selectedCore + ')'
-      : ({ zip: 'ZIP archive', rar: 'RAR archive', '7z': '7z archive', html: 'HTML5', htm: 'HTML5', js: 'JavaScript', py: 'Python', swf: 'Flash' })[ext] || 'Local file';
+      : exeOverlayInfo
+        ? (exeOverlayInfo.engineName || 'Desktop Bundle') + ' (.exe)'
+        : ({ zip: 'ZIP archive', rar: 'RAR archive', '7z': '7z archive', rpa: "Ren'Py Archive", asar: 'Electron ASAR', html: 'HTML5', htm: 'HTML5', js: 'JavaScript', py: 'Python', swf: 'Flash' })[ext] || 'Local file';
 
   cleanupGame();
   activeGameRecord = record;
@@ -5625,12 +5667,109 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
   try {
     let open = false, ctl = true, entries = null, loadedHtml = '';
 
+    if (exeOverlayInfo) {
+      msg('Unpacking embedded desktop runtime from ' + file.name + '…', true);
+      const rawOverlay = await DR.extractZipOverlayEntries(file, exeOverlayInfo.embeddedZipOffset, ensureJSZip);
+      if (loadId !== loadSequence) return;
+      const expanded = await DR.expandDesktopContainers(rawOverlay, { ensureJSZip, onProgress: t => msg(t, true) });
+      if (loadId !== loadSequence) return;
+      entries = expanded.entries;
+      const overlayNames = entries.map(e => e.name);
+      const webEngine = inspectWebEngine(overlayNames);
+      if (webEngine?.system === 'rpgm' && webEngine.missing?.length) {
+        throw new Error((webEngine.fullName || 'RPGM') + ' bundle in ' + file.name + ' is incomplete. Missing: ' + webEngine.missing.join(', '));
+      }
+      if (!webEngine && DR.hasRenpyDesktopProject(overlayNames)) {
+        if (!canSW()) throw new Error('Embedded Ren\'Py bundles require HTTPS or localhost streaming.');
+        const renpyPkg = DR.prepareRenpyDesktopEntries(entries, titleName);
+        activeEngineSystem = 'renpy';
+        if (await streamFrom(renpyPkg.entries, loadId, renpyPkg.index)) {
+          setLoadedTitle(name, "Ren'Py · " + sizeLabel(file.size));
+          msg("Running embedded Ren'Py bundle from " + file.name + '.');
+          showStream();
+          return;
+        }
+      }
+      const rpgProject = inspectRpgMaker(overlayNames);
+      const streamIndex = webEngine?.index || rpgProject?.index || findStreamIndex(overlayNames);
+      if (streamIndex) {
+        if (!canSW()) throw new Error('Embedded desktop web bundles require HTTPS or localhost streaming.');
+        if (webEngine?.system) activeEngineSystem = webEngine.system;
+        else if (rpgProject) activeEngineSystem = 'rpgm';
+        else if (exeOverlayInfo.engineSystem) activeEngineSystem = exeOverlayInfo.engineSystem;
+        if (await streamFrom(entries, loadId, streamIndex)) {
+          const engLabel = webEngine?.name || (rpgProject ? 'RPGM' : exeOverlayInfo.engineName || 'Desktop Web');
+          setLoadedTitle(name, engLabel + ' · ' + sizeLabel(file.size));
+          msg('Running embedded ' + engLabel + ' bundle from ' + file.name + '.');
+          showStream();
+          return;
+        }
+      }
+      throw new Error('Extracted embedded payload from ' + file.name + ', but no HTML/RPGM/Ren\'Py entrypoint was found. Open the full game folder instead.');
+    }
+
+    if ((ext === 'rpa' || ext === 'asar') && !selectedCore) {
+      if (!DR) throw new Error('Desktop archive runtime failed to load.');
+      msg('Unpacking .' + ext + ' archive…', true);
+      const rawArc = ext === 'rpa' ? await DR.extractRpaEntries(file) : await DR.extractAsarEntries(file);
+      if (loadId !== loadSequence) return;
+      const expanded = await DR.expandDesktopContainers(rawArc, { ensureJSZip, onProgress: t => msg(t, true) });
+      if (loadId !== loadSequence) return;
+      entries = expanded.entries;
+      const arcNames = entries.map(e => e.name);
+      const webEngine = inspectWebEngine(arcNames);
+      if (!webEngine && DR.hasRenpyDesktopProject(arcNames)) {
+        if (!canSW()) throw new Error('Archive streaming requires HTTPS or localhost.');
+        const renpyPkg = DR.prepareRenpyDesktopEntries(entries, titleName);
+        activeEngineSystem = 'renpy';
+        if (await streamFrom(renpyPkg.entries, loadId, renpyPkg.index)) {
+          setLoadedTitle(name, "Ren'Py · " + sizeLabel(file.size));
+          msg("Running Ren'Py archive " + file.name + '.');
+          showStream();
+          return;
+        }
+      }
+      const rpgProject = inspectRpgMaker(arcNames);
+      const streamIndex = webEngine?.index || rpgProject?.index || findStreamIndex(arcNames);
+      if (streamIndex) {
+        if (!canSW()) throw new Error('Archive streaming requires HTTPS or localhost.');
+        if (webEngine?.system) activeEngineSystem = webEngine.system;
+        else if (rpgProject) activeEngineSystem = 'rpgm';
+        if (await streamFrom(entries, loadId, streamIndex)) {
+          const engLabel = webEngine?.name || (rpgProject ? 'RPGM' : ext.toUpperCase());
+          setLoadedTitle(name, engLabel + ' · ' + sizeLabel(file.size));
+          msg('Streaming ' + engLabel + ' from ' + file.name + '.');
+          showStream();
+          return;
+        }
+      }
+      throw new Error(ext === 'rpa'
+        ? file.name + ' contains unpacked assets without .rpy/.rpyc scripts. Select the full Ren\'Py game folder instead.'
+        : 'No playable web entry or Ren\'Py scripts found inside ' + file.name + '.');
+    }
+
     if (ext === '7z') {
       const buf = await readFileBuffer(file, loadId, 'Reading 7z archive');
-      const arcEntries = await extract7zEntries(buf, pct => msg('Unpacking 7z archive — ' + pct + '%', true, 'info', { done: pct, total: 100 }), () => loadId !== loadSequence);
+      const rawArcEntries = await extract7zEntries(buf, pct => msg('Unpacking 7z archive — ' + pct + '%', true, 'info', { done: pct, total: 100 }), () => loadId !== loadSequence);
       if (loadId !== loadSequence) return;
+      const expanded7z = (!selectedCore && DR)
+        ? await DR.expandDesktopContainers(rawArcEntries, { ensureJSZip, onProgress: t => msg(t, true) })
+        : { entries: rawArcEntries };
+      if (loadId !== loadSequence) return;
+      const arcEntries = expanded7z.entries;
       const arcNames = arcEntries.map(e => e.name);
       const webEngine = !selectedCore ? inspectWebEngine(arcNames) : null;
+      if (!selectedCore && !webEngine && DR?.hasRenpyDesktopProject(arcNames)) {
+        if (!canSW()) throw new Error('Desktop Ren\'Py streaming requires HTTPS or localhost.');
+        const renpyPkg = DR.prepareRenpyDesktopEntries(arcEntries, titleName);
+        activeEngineSystem = 'renpy';
+        if (await streamFrom(renpyPkg.entries, loadId, renpyPkg.index)) {
+          setLoadedTitle(name, "Ren'Py · " + sizeLabel(file.size));
+          msg("Running Ren'Py script from " + file.name + '.');
+          showStream();
+          return;
+        }
+      }
       const desktopEngine = !selectedCore && !webEngine ? inspectDesktopEngine(arcNames) : null;
       if (desktopEngine) throw new Error(desktopEngine.message);
       if (isDesktopRpgMaker(arcNames)) throw new Error(desktopRpgMakerMessage);
@@ -5660,15 +5799,31 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
 
     if (ext === 'zip' && !arcadeRomZip) {
       msg('Inspecting ZIP contents…', true);
-      entries = await zipEntries(file);
+      const rawZipEntries = await zipEntries(file);
       if (loadId !== loadSequence) return;
       if (selectedCore) {
-        if (await openArchiveGame(entries, selectedCore, loadId)) return;
+        if (await openArchiveGame(rawZipEntries, selectedCore, loadId)) return;
         msg('No supported ' + selectedCore + ' ROM found in this ZIP.', false, 'warn');
         return;
       }
+      const expandedZip = DR
+        ? await DR.expandDesktopContainers(rawZipEntries, { ensureJSZip, onProgress: t => msg(t, true) })
+        : { entries: rawZipEntries };
+      if (loadId !== loadSequence) return;
+      entries = expandedZip.entries;
       const names = entries.map(entry => entry.name);
       const webEngine = inspectWebEngine(names);
+      if (!webEngine && DR?.hasRenpyDesktopProject(names)) {
+        if (!canSW()) throw new Error('Desktop Ren\'Py streaming requires HTTPS or localhost.');
+        const renpyPkg = DR.prepareRenpyDesktopEntries(entries, titleName);
+        activeEngineSystem = 'renpy';
+        const streamed = await streamFrom(renpyPkg.entries, loadId, renpyPkg.index);
+        if (!streamed || loadId !== loadSequence) return;
+        setLoadedTitle(name, "Ren'Py · " + sizeLabel(file.size));
+        msg("Running Ren'Py project from " + file.name + '.');
+        showStream();
+        return;
+      }
       const desktopEngine = !webEngine ? inspectDesktopEngine(names) : null;
       if (desktopEngine) throw new Error(desktopEngine.message);
       if (isDesktopRpgMaker(names)) throw new Error(desktopRpgMakerMessage);
@@ -5794,10 +5949,26 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       open = !portable;
     } else if (ext === 'rar') {
       const archiveBuffer = await readFileBuffer(file, loadId, 'Reading RAR archive');
-      const rarEntries = await extractRarEntries(archiveBuffer, loadId);
+      const rawRarEntries = await extractRarEntries(archiveBuffer, loadId);
       if (loadId !== loadSequence) return;
+      const expandedRar = (!selectedCore && DR)
+        ? await DR.expandDesktopContainers(rawRarEntries, { ensureJSZip, onProgress: t => msg(t, true) })
+        : { entries: rawRarEntries };
+      if (loadId !== loadSequence) return;
+      const rarEntries = expandedRar.entries;
       const rarNames = rarEntries.map(entry => entry.name);
       const rarWebEngine = !selectedCore ? inspectWebEngine(rarNames) : null;
+      if (!selectedCore && !rarWebEngine && DR?.hasRenpyDesktopProject(rarNames)) {
+        if (!canSW()) throw new Error('Desktop Ren\'Py streaming requires HTTPS or localhost.');
+        const renpyPkg = DR.prepareRenpyDesktopEntries(rarEntries, titleName);
+        activeEngineSystem = 'renpy';
+        const streamed = await streamFrom(renpyPkg.entries, loadId, renpyPkg.index);
+        if (!streamed || loadId !== loadSequence) return;
+        setLoadedTitle(name, "Ren'Py · " + sizeLabel(file.size));
+        msg("Running Ren'Py script from " + file.name + '.');
+        showStream();
+        return;
+      }
       const rarDesktopEngine = !selectedCore && !rarWebEngine ? inspectDesktopEngine(rarNames) : null;
       if (rarDesktopEngine) throw new Error(rarDesktopEngine.message);
       if (isDesktopRpgMaker(rarNames)) throw new Error(desktopRpgMakerMessage);
