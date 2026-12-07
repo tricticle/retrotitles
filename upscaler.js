@@ -88,8 +88,8 @@
   window.__retrotitlesIsSafariWebKit = isSafariWebKit;
 
   const IOS_DEFAULT_CONFIG = {
-    preset: 'native',
-    ...PRESETS.native,
+    preset: 'arcade-hdr',
+    ...PRESETS['arcade-hdr'],
     fpsBoost: false,
     smoothStrength: 65,
     dprCap: '1x',
@@ -140,7 +140,14 @@
     ngp: 'pixel-raw',
     ws: 'pixel-raw',
     vb: 'pixel-raw',
-    segaGG: 'pixel-raw'
+    segaGG: 'pixel-raw',
+    rpgm: 'pixel-smooth',
+    vn: 'arcade-hdr',
+    renpy: 'arcade-hdr',
+    unity: 'arcade-hdr',
+    unreal: 'arcade-hdr',
+    godot: 'arcade-hdr',
+    v86: 'arcade-hdr'
   };
 
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -265,7 +272,7 @@
       vec3 mx = max(baseColor, max(max(n, s), max(w, e)));
       vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
       amp = sqrt(amp);
-      float peak = -1.0 / mix(8.0, 5.0, amount);
+      float peak = -1.0 / mix(7.5, 3.6, amount);
       vec3 weight = amp * peak;
       vec3 rcp = 1.0 / (1.0 + 4.0 * weight);
       vec3 result = (baseColor + (n + s + w + e) * weight) * rcp;
@@ -514,7 +521,13 @@
 
       this.uniforms = {};
       this.tainted = false;
+      this.layeredDomFallback = false;
       this.contextLost = false;
+      this.glPreserveDrawingBuffer = true;
+      this.activeTexFilter = 0;
+      this.savedElementStyles = new Map();
+      this.svgFilterMatrix = null;
+      this.svgScanlineEl = null;
       this.boundContextCanvas = null;
       this.lastSourceCanvas = null;
       this.pendingCapture = null;
@@ -580,10 +593,6 @@
         }
         return { ...g, ...pickKeys(saved, VISUAL_KEYS) };
       }
-      if (isIOSWebKit()) {
-        // Keep iOS WebKit safely in native/lightweight mode unless user explicitly picks a preset
-        return g;
-      }
       const recPreset = Object.prototype.hasOwnProperty.call(SYSTEM_DEFAULT_PRESETS, system) ? SYSTEM_DEFAULT_PRESETS[system] : null;
       if (recPreset && PRESETS[recPreset]) {
         return { ...g, ...PRESETS[recPreset], preset: recPreset };
@@ -596,7 +605,6 @@
       if (!isSafeKey(sys)) return { system: '', autoEnabled: Boolean(this.config.autoSystemPresets), source: 'global' };
       if (!this.config.autoSystemPresets) return { system: sys, autoEnabled: false, source: 'global' };
       if (Object.prototype.hasOwnProperty.call(this.store.systemPresets, sys)) return { system: sys, autoEnabled: true, source: 'saved' };
-      if (isIOSWebKit()) return { system: sys, autoEnabled: true, source: 'global' };
       if (Object.prototype.hasOwnProperty.call(SYSTEM_DEFAULT_PRESETS, sys)) return { system: sys, autoEnabled: true, source: 'recommended' };
       return { system: sys, autoEnabled: true, source: 'global' };
     }
@@ -685,7 +693,7 @@
     syncCaptureFlagToIframe() {
       try {
         const win = this.iframe?.contentWindow;
-        if (win) win.__rtCaptureEnabled = this.config.pipeline === 'webgl2' && !this.tainted && !this.contextLost;
+        if (win) win.__rtCaptureEnabled = !this.tainted && !this.contextLost;
       } catch (e) {}
     }
 
@@ -721,9 +729,11 @@
         stencil: false,
         desynchronized: !safari,
         powerPreference: ios ? 'default' : 'high-performance',
-        preserveDrawingBuffer: !ios
+        preserveDrawingBuffer: true
       });
       if (!gl) return false;
+      this.glPreserveDrawingBuffer = Boolean(gl.getContextAttributes?.()?.preserveDrawingBuffer);
+      this.activeTexFilter = 0;
 
       let colorSpace = 'srgb';
       try {
@@ -825,17 +835,61 @@
     measurePlayerBox() {
       if (!this.playerBox) return;
       const pRect = this.playerBox.getBoundingClientRect();
+      const cLeft = this.playerBox.clientLeft || 0;
+      const cTop = this.playerBox.clientTop || 0;
       const fRect = this.iframe ? this.iframe.getBoundingClientRect() : pRect;
       const useFrame = fRect.width > 0 && fRect.height > 0;
       const target = useFrame ? fRect : pRect;
       if (target.width > 0 && target.height > 0) {
-        this.boxOffsetX = useFrame ? (fRect.left - pRect.left) : 0;
-        this.boxOffsetY = useFrame ? (fRect.top - pRect.top) : 0;
+        this.boxOffsetX = useFrame ? (fRect.left - pRect.left - cLeft) : 0;
+        this.boxOffsetY = useFrame ? (fRect.top - pRect.top - cTop) : 0;
         this.boxWidth = target.width;
         this.boxHeight = target.height;
         this.lastLayoutKey = '';
         this.needsRedraw = true;
       }
+    }
+
+    collectDocumentCanvases(doc, out = [], depth = 0) {
+      if (!doc || depth > 2) return out;
+      try {
+        const canvases = doc.getElementsByTagName('canvas');
+        for (let i = 0; i < canvases.length; i++) out.push(canvases[i]);
+        const frames = doc.getElementsByTagName('iframe');
+        for (let j = 0; j < frames.length; j++) {
+          try {
+            if (frames[j].contentDocument) this.collectDocumentCanvases(frames[j].contentDocument, out, depth + 1);
+          } catch (e) {}
+        }
+      } catch (e) {}
+      return out;
+    }
+
+    hasLayeredBackgroundMedia(src) {
+      if (!src || this.visibleCanvases.length > 1) return false;
+      const doc = src.ownerDocument;
+      const view = doc?.defaultView;
+      if (!doc || !view) return false;
+      try {
+        if (doc.querySelector('.ejs_parent')) return false;
+        const srcRect = src.getBoundingClientRect();
+        if (srcRect.width <= 0 || srcRect.height <= 0) return false;
+        const srcArea = srcRect.width * srcRect.height;
+        const media = doc.querySelectorAll('img, video');
+        for (let i = 0; i < media.length; i++) {
+          const el = media[i];
+          if (el.hidden) continue;
+          const st = view.getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.05) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if ((r.width * r.height) < srcArea * 0.35) continue;
+          const overlapW = Math.max(0, Math.min(r.right, srcRect.right) - Math.max(r.left, srcRect.left));
+          const overlapH = Math.max(0, Math.min(r.bottom, srcRect.bottom) - Math.max(r.top, srcRect.top));
+          if (overlapW * overlapH >= srcArea * 0.3) return true;
+        }
+      } catch (e) {}
+      return false;
     }
 
     refreshSourceCanvasCache(force = false) {
@@ -868,18 +922,18 @@
       }
 
       this.lastCanvasScanAt = now;
-      const canvases = doc.getElementsByTagName('canvas');
-      const view = doc.defaultView;
+      const canvases = this.collectDocumentCanvases(doc);
       const visible = [];
       let best = null, bestArea = 0;
       for (let i = 0; i < canvases.length; i++) {
         const cv = canvases[i];
+        const cvView = cv.ownerDocument?.defaultView || doc.defaultView;
         const area = (cv.width || 0) * (cv.height || 0);
         if (area <= 0 || cv.hidden || cv.style.display === 'none') continue;
         let z = 0;
-        if (view && typeof view.getComputedStyle === 'function') {
+        if (cvView && typeof cvView.getComputedStyle === 'function') {
           try {
-            const st = view.getComputedStyle(cv);
+            const st = cvView.getComputedStyle(cv);
             if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
             const parsedZ = Number(st.zIndex);
             if (Number.isFinite(parsedZ)) z = parsedZ;
@@ -898,6 +952,7 @@
       visible.sort((a, b) => (a.z - b.z) || (a.order - b.order));
       this.visibleCanvases = visible.map(item => item.cv);
       this.cachedSourceCanvas = best;
+      this.layeredDomFallback = best ? this.hasLayeredBackgroundMedia(best) : false;
       return best;
     }
 
@@ -961,7 +1016,14 @@
       const restoreCanvas = cv => {
         if (!cv) return;
         try {
-          if (cv.style.opacity === '0.001') cv.style.opacity = '1';
+          const saved = this.savedElementStyles?.get(cv);
+          if (saved) {
+            if (saved.opacity) cv.style.setProperty('opacity', saved.opacity, saved.opacityPrio || '');
+            else cv.style.removeProperty('opacity');
+            this.savedElementStyles.delete(cv);
+          } else if (cv.style.opacity === '0.001') {
+            cv.style.removeProperty('opacity');
+          }
         } catch (e) {}
       };
       if (this.lastVisibleCanvases?.length) {
@@ -970,16 +1032,32 @@
         }
         this.lastVisibleCanvases = [];
       }
+      if (this.savedElementStyles?.size) {
+        for (const [el, saved] of this.savedElementStyles.entries()) {
+          try {
+            if (!el?.style) continue;
+            if ('bgColor' in saved) {
+              if (saved.bgColor) el.style.setProperty('background-color', saved.bgColor, saved.bgColorPrio || '');
+              else el.style.removeProperty('background-color');
+            }
+            if ('bgImage' in saved) {
+              if (saved.bgImage) el.style.setProperty('background-image', saved.bgImage, saved.bgImagePrio || '');
+              else el.style.removeProperty('background-image');
+            }
+            if ('opacity' in saved) {
+              if (saved.opacity) el.style.setProperty('opacity', saved.opacity, saved.opacityPrio || '');
+              else el.style.removeProperty('opacity');
+            }
+          } catch (e) {}
+        }
+        this.savedElementStyles.clear();
+      }
       if (this.lastSourceCanvas) {
         restoreCanvas(this.lastSourceCanvas);
         try {
           const doc = this.lastSourceCanvas.ownerDocument;
           if (doc?.documentElement?.dataset.rtTransparent === '1') {
             delete doc.documentElement.dataset.rtTransparent;
-            doc.documentElement.style.removeProperty('background');
-            if (doc.body) doc.body.style.removeProperty('background');
-            const gameEl = doc.getElementById('game');
-            if (gameEl) gameEl.style.removeProperty('background');
           }
         } catch (e) {}
         this.lastSourceCanvas = null;
@@ -998,14 +1076,50 @@
       try {
         const targets = (this.visibleCanvases && this.visibleCanvases.length) ? this.visibleCanvases : [src];
         this.lastVisibleCanvases = targets.slice();
+        const saveAndClearBg = el => {
+          if (!el?.style) return;
+          if (!this.savedElementStyles.has(el)) {
+            this.savedElementStyles.set(el, {
+              bgColor: el.style.getPropertyValue('background-color'),
+              bgColorPrio: el.style.getPropertyPriority('background-color'),
+              bgImage: el.style.getPropertyValue('background-image'),
+              bgImagePrio: el.style.getPropertyPriority('background-image')
+            });
+          }
+          if (el.style.getPropertyValue('background-color') !== 'transparent' || el.style.getPropertyPriority('background-color') !== 'important') {
+            el.style.setProperty('background-color', 'transparent', 'important');
+          }
+          if (el.style.getPropertyValue('background-image') !== 'none' || el.style.getPropertyPriority('background-image') !== 'important') {
+            el.style.setProperty('background-image', 'none', 'important');
+          }
+        };
+
         for (let i = 0; i < targets.length; i++) {
           const cv = targets[i];
-          if (cv && cv.style.opacity !== '0.001' && cv.style.opacity !== '0') {
-            cv.style.opacity = '0.001';
+          if (!cv) continue;
+          if (!this.savedElementStyles.has(cv)) {
+            this.savedElementStyles.set(cv, {
+              opacity: cv.style.getPropertyValue('opacity'),
+              opacityPrio: cv.style.getPropertyPriority('opacity')
+            });
+          }
+          if (cv.style.getPropertyValue('opacity') !== '0.001' || cv.style.getPropertyPriority('opacity') !== 'important') {
+            cv.style.setProperty('opacity', '0.001', 'important');
+          }
+          let cur = cv.parentElement;
+          while (cur) {
+            saveAndClearBg(cur);
+            if (cur === cv.ownerDocument?.documentElement) break;
+            cur = cur.parentElement;
           }
         }
         const doc = src.ownerDocument;
         if (doc?.documentElement) {
+          saveAndClearBg(doc.documentElement);
+          if (doc.body) saveAndClearBg(doc.body);
+          const gameEl = doc.getElementById('game');
+          if (gameEl) saveAndClearBg(gameEl);
+          doc.documentElement.dataset.rtTransparent = '1';
           if (this.iframe) {
             const view = doc.defaultView;
             const docScheme = (view && typeof view.getComputedStyle === 'function')
@@ -1015,56 +1129,123 @@
               this.iframe.style.colorScheme = docScheme;
             }
           }
-          if (doc.documentElement.dataset.rtTransparent !== '1') {
-            doc.documentElement.dataset.rtTransparent = '1';
-            doc.documentElement.style.setProperty('background', 'transparent', 'important');
-            if (doc.body) doc.body.style.setProperty('background', 'transparent', 'important');
-            const gameEl = doc.getElementById('game');
-            if (gameEl) gameEl.style.setProperty('background', 'transparent', 'important');
-          }
         }
       } catch (e) {}
+    }
+
+    ensureSvgFilterDom() {
+      if (!this.svgFilterMatrix && typeof document !== 'undefined' && document.createElementNS) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.id = 'rt-svg-upscale-defs';
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none';
+        const defs = document.createElementNS(ns, 'defs');
+        const filter = document.createElementNS(ns, 'filter');
+        filter.id = 'rt-svg-upscale-filter';
+        filter.setAttribute('color-interpolation-filters', 'sRGB');
+        const conv = document.createElementNS(ns, 'feConvolveMatrix');
+        conv.setAttribute('order', '3');
+        conv.setAttribute('kernelMatrix', '0 0 0 0 1 0 0 0 0');
+        conv.setAttribute('preserveAlpha', 'true');
+        filter.appendChild(conv);
+        defs.appendChild(filter);
+        svg.appendChild(defs);
+        (document.body || document.documentElement)?.appendChild(svg);
+        this.svgFilterMatrix = conv;
+      }
+      if (!this.svgScanlineEl && this.playerBox && typeof document !== 'undefined') {
+        const div = document.createElement('div');
+        div.className = 'lp-svg-scanlines';
+        div.hidden = true;
+        div.setAttribute('aria-hidden', 'true');
+        this.playerBox.appendChild(div);
+        this.svgScanlineEl = div;
+      }
     }
 
     applyCssFilterFallback(force = false) {
       if (!this.iframe) return;
       const filterEl = window.__retrotitlesLegacyFilter || 'none';
-      const useNativeOrWebgl = this.config.pipeline === 'native' || (this.gl && !this.tainted && this.lastSourceCanvas && this.config.pipeline === 'webgl2');
+      const useNativeOrWebgl = this.config.pipeline === 'native' || (this.gl && !this.tainted && !this.layeredDomFallback && this.lastSourceCanvas && this.config.pipeline === 'webgl2');
       const stateKey = [
         useNativeOrWebgl ? 'direct' : 'css',
         filterEl,
+        this.config.shader,
         this.config.contrast,
         this.config.brightness,
         this.config.vibrance,
         this.config.hdrMode,
-        this.config.sharpness
+        this.config.hdrPeak,
+        this.config.sharpness,
+        this.config.scanlines
       ].join('|');
       if (!force && stateKey === this.lastCssStateKey) return;
       this.lastCssStateKey = stateKey;
 
       if (useNativeOrWebgl) {
         this.iframe.style.filter = filterEl === 'none' ? '' : filterEl;
+        if (this.svgScanlineEl) this.svgScanlineEl.hidden = true;
         return;
       }
+
+      this.ensureSvgFilterDom();
       const parts = [];
       if (filterEl && filterEl !== 'none') parts.push(filterEl);
+      const sharp = Math.max(0, Math.min(100, Number(this.config.sharpness) || 0)) / 100;
+      const wantsSharpen = sharp > 0.04 && !['nearest', 'none'].includes(this.config.shader);
+      if (wantsSharpen && this.svgFilterMatrix) {
+        const k = +(sharp * 0.42).toFixed(3);
+        const c = +(1 + 4 * k).toFixed(3);
+        this.svgFilterMatrix.setAttribute('kernelMatrix', `0 ${-k} 0 ${-k} ${c} ${-k} 0 ${-k} 0`);
+        parts.push('url(#rt-svg-upscale-filter)');
+      }
       const contrast = (this.config.contrast || 100) / 100;
       const brightness = (this.config.brightness || 100) / 100;
-      const hdrSat = 1 + ((this.config.vibrance || 0) / 100) * 0.45 + (this.config.hdrMode !== 'off' ? 0.14 : 0);
-      const hdrBright = brightness + (this.config.hdrMode === 'hdr-vivid' ? 0.08 : this.config.hdrMode === 'auto-hdr' ? 0.04 : 0);
-      const hdrCont = contrast + (this.config.hdrMode === 'hdr-vivid' ? 0.08 : this.config.hdrMode === 'auto-hdr' ? 0.04 : 0);
+      const peakMult = (this.config.hdrPeak || 0) / 100;
+      const hdrSat = 1 + ((this.config.vibrance || 0) / 100) * 0.55 + (this.config.hdrMode !== 'off' ? 0.14 : 0);
+      const hdrBright = brightness + (this.config.hdrMode === 'hdr-vivid' ? 0.08 * (0.5 + peakMult) : this.config.hdrMode !== 'off' ? 0.04 * (0.5 + peakMult) : 0);
+      const hdrCont = contrast + (this.config.hdrMode === 'hdr-vivid' ? 0.10 : this.config.hdrMode !== 'off' ? 0.05 : 0);
       if (Math.abs(hdrBright - 1) > 0.01) parts.push(`brightness(${hdrBright.toFixed(2)})`);
       if (Math.abs(hdrCont - 1) > 0.01) parts.push(`contrast(${hdrCont.toFixed(2)})`);
       if (Math.abs(hdrSat - 1) > 0.01) parts.push(`saturate(${hdrSat.toFixed(2)})`);
       this.iframe.style.filter = parts.join(' ');
+
+      if (this.svgScanlineEl) {
+        const scan = this.config.shader === 'crt'
+          ? Math.max(0.35, (this.config.scanlines || 0) / 100)
+          : (this.config.scanlines || 0) / 100;
+        this.svgScanlineEl.hidden = scan <= 0.02;
+        if (!this.svgScanlineEl.hidden) {
+          this.svgScanlineEl.style.opacity = String(Math.min(0.85, scan * 0.72));
+        }
+      }
     }
 
-    computeTargetRect(srcWidth, srcHeight) {
+    computeTargetRect(srcWidth, srcHeight, src = null) {
       const availW = Math.max(1, this.boxWidth || 800);
       const availH = Math.max(1, this.boxHeight || 600);
       const display = window.__retrotitlesDisplaySettings || {};
       const pixelPerfect = display.integerScaling || display.displayScale === 'integer';
       const scaleMult = display.displayScale === '150' ? 1.5 : display.displayScale === '200' ? 2 : 1;
+
+      const engineSys = this.activeSystem;
+      const isWebEngine = ['vn', 'renpy', 'unity', 'rpgm', 'unreal', 'godot'].includes(engineSys);
+      if (isWebEngine && src && (!display.aspectRatio || display.aspectRatio === 'auto') && (!display.displayScale || display.displayScale === 'fit') && !pixelPerfect) {
+        try {
+          if (src.ownerDocument === this.iframe?.contentDocument) {
+            const sr = src.getBoundingClientRect();
+            if (sr.width >= availW * 0.4 || sr.height >= availH * 0.4) {
+              return {
+                x: Math.round((this.boxOffsetX || 0) + sr.left),
+                y: Math.round((this.boxOffsetY || 0) + sr.top),
+                w: Math.max(1, Math.round(sr.width)),
+                h: Math.max(1, Math.round(sr.height))
+              };
+            }
+          }
+        } catch (e) {}
+      }
 
       let w, h;
       if (pixelPerfect) {
@@ -1130,6 +1311,7 @@
 
     detach() {
       this.active = false;
+      this.layeredDomFallback = false;
       if (this.rafId) cancelAnimationFrame(this.rafId);
       this.rafId = 0;
       this.resizeObserver?.disconnect();
@@ -1142,6 +1324,7 @@
       this.lastVisibleCanvases = [];
       this.compositeCanvas = null;
       this.compositeCtx = null;
+      if (this.svgScanlineEl) this.svgScanlineEl.hidden = true;
       if (this.pendingCapture) {
         clearTimeout(this.pendingCapture.timer);
         this.pendingCapture.resolve(null);
@@ -1280,12 +1463,12 @@
         }
       }
 
-      if (this.contextLost || !src || !this.gl || this.gl.isContextLost?.() || this.tainted || this.config.pipeline === 'svg-fallback') {
+      if (this.contextLost || !src || !this.gl || this.gl.isContextLost?.() || this.tainted || this.layeredDomFallback || this.config.pipeline === 'svg-fallback') {
         this.restoreSourceVisibility();
         this.applyCssFilterFallback();
         this.avgShaderPassMs = 0;
         this.emitTelemetry({
-          status: this.tainted ? 'SVG HDR Fallback (Protected)' : src ? 'SVG HDR Filter' : 'Waiting for frame…',
+          status: this.tainted ? 'SVG HDR Fallback (Protected)' : this.layeredDomFallback ? 'SVG HDR (Layered Scene)' : src ? 'SVG HDR Filter' : 'Waiting for frame…',
           fps: this.measuredFps,
           gameFps: this.measuredGameFps,
           onePercentLowFps: this.onePercentLowFps,
@@ -1315,7 +1498,7 @@
         this.applyCssFilterFallback(true);
       }
 
-      const rect = this.computeTargetRect(src.width, src.height);
+      const rect = this.computeTargetRect(src.width, src.height, src);
       const dpr = this.config.dprCap === '1x' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       const backingW = Math.max(1, Math.round(rect.w * dpr));
       const backingH = Math.max(1, Math.round(rect.h * dpr));
@@ -1407,14 +1590,28 @@
         frameMix = startWeight + (1.0 - startWeight) * progress;
       }
 
+      if (!this.glPreserveDrawingBuffer) this.needsRedraw = true;
       const mixChanged = Math.abs(frameMix - this.lastRenderedMix) > 0.004;
       if (this.needsRedraw || mixChanged) {
         didPassWork = true;
         this.needsRedraw = false;
         this.lastRenderedMix = frameMix;
 
+        const wantNearest = this.config.shader === 'nearest' ? gl.NEAREST : gl.LINEAR;
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.texture);
+        if (this.activeTexFilter !== wantNearest) {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, wantNearest);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, wantNearest);
+          if (this.texPrev) {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, this.texPrev);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, wantNearest);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, wantNearest);
+            gl.activeTexture(gl.TEXTURE0);
+          }
+          this.activeTexFilter = wantNearest;
+        }
         if (frameMix < 0.999) {
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, this.texPrev);

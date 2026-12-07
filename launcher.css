@@ -1634,6 +1634,24 @@ svg {
   display: none;
 }
 
+.lp-svg-scanlines {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.34) 0px,
+    rgba(0, 0, 0, 0.34) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+.lp-svg-scanlines[hidden] {
+  display: none;
+}
+
 .lp-player iframe {
   position: relative;
   z-index: 2;

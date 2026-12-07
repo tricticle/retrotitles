@@ -786,7 +786,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
         }
       });
     };
-    [window.WebGLRenderingContext?.prototype, window.WebGL2RenderingContext?.prototype].forEach(prototype => watch(prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear']));
+    [window.WebGLRenderingContext?.prototype, window.WebGL2RenderingContext?.prototype].forEach(prototype => watch(prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'blitFramebuffer', 'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearBufferfi']));
     watch(window.CanvasRenderingContext2D?.prototype, ['putImageData', 'drawImage', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke']);
     let currentDisplaySettings = null;
     const observedCanvasParents = new WeakSet();
@@ -869,7 +869,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
   const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18, touchOnlyMode: false, hapticFeedback: true };
   const initialEjsOpts = emulatorOptions(system);
   const initialTouchOverlay = initialEjsOpts['virtual-gamepad'] === 'enabled';
-  const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
+  const captureDefault = true;
   const ejsControls = CM ? applyTouchOnlyToEjsControls(CM.buildEjsDefaultControls(controlMappings, activeControlScope, system), prefs.touchOnlyMode) : null;
   const ejsVirtualGamepad = CM ? CM.buildEjsVirtualGamepadSettings(system, prefs.movementMode) : null;
   const ejsBridgeTable = CM && !prefs.touchOnlyMode ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, system, prefs) : {};
@@ -1259,7 +1259,7 @@ const pyPage = (code, runtimeUrl = 'runtime/pyodide/pyodide.js') => {
 };
 
 const norm = p => { const o = []; p.replace(/\\/g, '/').split('/').forEach(s => { if (s === '..') o.pop(); else if (s && s !== '.') o.push(s); }); return o.join('/'); };
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream', pak: 'application/octet-stream', data: 'application/octet-stream', rpa: 'application/octet-stream', ima: 'application/octet-stream', vfd: 'application/octet-stream', zip: 'application/zip', mtn: 'text/plain; charset=utf-8', moc: 'application/octet-stream', moc3: 'application/octet-stream', cmo3: 'application/octet-stream', can3: 'application/octet-stream' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', aac: 'audio/aac', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', wasm: 'application/wasm', m4a: 'audio/mp4', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', txt: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', xml: 'application/xml', mjs: 'text/javascript', js: 'text/javascript', json: 'application/json', yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', ini: 'text/plain; charset=utf-8', cfg: 'text/plain; charset=utf-8', css: 'text/css', html: 'text/html', htm: 'text/html', cue: 'text/plain', m3u: 'text/plain', ccd: 'text/plain', pck: 'application/octet-stream', pak: 'application/octet-stream', data: 'application/octet-stream', mem: 'application/octet-stream', unityweb: 'application/octet-stream', symbols: 'text/plain; charset=utf-8', bundle: 'application/octet-stream', asset: 'application/octet-stream', rpa: 'application/octet-stream', rpyc: 'application/octet-stream', rpy: 'text/plain; charset=utf-8', xp3: 'application/octet-stream', pfs: 'application/octet-stream', ima: 'application/octet-stream', vfd: 'application/octet-stream', zip: 'application/zip', mtn: 'text/plain; charset=utf-8', moc: 'application/octet-stream', moc3: 'application/octet-stream', cmo3: 'application/octet-stream', can3: 'application/octet-stream' };
 const mimeOf = n => MIME[n.split('.').pop().toLowerCase()] || 'application/octet-stream';
 
 const live2dAssetCache = new Map();
@@ -2410,9 +2410,9 @@ const PLAYER_LOG_FN = function (captureDefault) {
       }
     });
   };
-  hookDraw(window.CanvasRenderingContext2D?.prototype, ['putImageData', 'drawImage', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText']);
+  hookDraw(window.CanvasRenderingContext2D?.prototype, ['putImageData', 'drawImage', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText', 'drawFocusIfNeeded']);
   hookDraw(window.WebGLRenderingContext?.prototype, ['drawArrays', 'drawElements', 'clear']);
-  hookDraw(window.WebGL2RenderingContext?.prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'blitFramebuffer']);
+  hookDraw(window.WebGL2RenderingContext?.prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'blitFramebuffer', 'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearBufferfi']);
   hookDraw(window.ImageBitmapRenderingContext?.prototype, ['transferFromImageBitmap']);
 
   const format = value => {
@@ -3084,10 +3084,151 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
   }
 };
 
+const MOBILE_ENGINE_BRIDGE_FN = function (engineSystem) {
+  if (window.__rtMobileEngineBridge) return;
+  window.__rtMobileEngineBridge = true;
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+  const isMobile = isIOS || (navigator.maxTouchPoints || 0) > 0 || /Android|Mobile/i.test(ua);
+
+  // Prevent blocking browser alerts (e.g. legacy Unity WebGL mobile warning)
+  const origAlert = window.alert;
+  window.alert = function (text) {
+    try {
+      window.parent.postMessage({ type: 'rt-console', level: 'warn', message: 'Engine notice: ' + String(text || '') }, '*');
+    } catch (e) {}
+    if (/mobile|browser|support|webgl/i.test(String(text || ''))) return;
+    if (isMobile) return;
+    try { return origAlert?.apply(window, arguments); } catch (e) {}
+  };
+
+  // Keep mobile GPU/WASM memory safe on high-DPR phones for heavy engines (Unity/Unreal/Ren'Py/RPGM/VN)
+  if (isMobile) {
+    const nativeDpr = Number(window.devicePixelRatio) || 1;
+    const maxDpr = isIOS ? 1.25 : 1.5;
+    if (nativeDpr > maxDpr) {
+      try {
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => maxDpr });
+      } catch (e) {}
+    }
+    const nativeCores = Number(navigator.hardwareConcurrency) || 4;
+    if (nativeCores > 4) {
+      try {
+        Object.defineProperty(navigator, 'hardwareConcurrency', { configurable: true, get: () => 4 });
+      } catch (e) {}
+    }
+  }
+
+  // Ensure inline <video> playback so iOS does not hijack cutscenes into native fullscreen player
+  const ensureInlineVideo = el => {
+    if (!el || el.tagName !== 'VIDEO') return;
+    try {
+      el.playsInline = true;
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
+    } catch (e) {}
+  };
+  if (document.createElement) {
+    const origCreate = document.createElement.bind(document);
+    document.createElement = function (tag) {
+      const el = origCreate.apply(document, arguments);
+      if (String(tag || '').toLowerCase() === 'video') ensureInlineVideo(el);
+      return el;
+    };
+  }
+  if (typeof HTMLVideoElement === 'function' && HTMLVideoElement.prototype?.play) {
+    const origVideoPlay = HTMLVideoElement.prototype.play;
+    HTMLVideoElement.prototype.play = function () {
+      ensureInlineVideo(this);
+      return origVideoPlay.apply(this, arguments);
+    };
+  }
+
+  // Mobile viewport, touch ergonomics & inline video observer
+  const installMobileViewportAndCss = () => {
+    const head = document.head || document.documentElement;
+    if (head && !document.querySelector('meta[name="viewport"][content*="viewport-fit"]')) {
+      let vp = document.querySelector('meta[name="viewport"]');
+      if (!vp) {
+        vp = document.createElement('meta');
+        vp.name = 'viewport';
+        head.prepend(vp);
+      }
+      vp.content = 'width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover';
+    }
+    if (head && !document.getElementById('rt-mobile-engine-style')) {
+      const style = document.createElement('style');
+      style.id = 'rt-mobile-engine-style';
+      const lockOverflow = ['unity', 'unreal', 'renpy', 'rpgm'].includes(String(engineSystem || ''));
+      style.textContent =
+        'html,body{margin:0;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation;' +
+        (lockOverflow ? 'width:100%;height:100%;overflow:hidden;' : '') +
+        '}input,textarea,select,[contenteditable]{-webkit-user-select:text;user-select:text;}canvas{touch-action:none;max-width:100%;max-height:100%;}';
+      head.appendChild(style);
+    }
+    document.querySelectorAll('video').forEach(ensureInlineVideo);
+  };
+  installMobileViewportAndCss();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', installMobileViewportAndCss, { once: true });
+  }
+  if (typeof MutationObserver === 'function' && document.documentElement) {
+    new MutationObserver(mutations => {
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const n = added[j];
+          if (n && n.tagName === 'VIDEO') ensureInlineVideo(n);
+          else if (n && n.querySelectorAll) n.querySelectorAll('video').forEach(ensureInlineVideo);
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  // Quick two-finger tap opens Right-Click / Escape pause menu in VN, Ren'Py, RPGM on mobile when overlay is hidden
+  if (isMobile) {
+    let twoStart = 0, twoPoints = null;
+    window.addEventListener('touchstart', e => {
+      if (document.documentElement.dataset.rtTouchOverlay === 'on') { twoStart = 0; return; }
+      if (e.touches && e.touches.length === 2) {
+        twoStart = Date.now();
+        twoPoints = [
+          { x: e.touches[0].clientX, y: e.touches[0].clientY },
+          { x: e.touches[1].clientX, y: e.touches[1].clientY }
+        ];
+      } else if (e.touches && e.touches.length !== 1) {
+        twoStart = 0;
+      }
+    }, { capture: true, passive: true });
+    window.addEventListener('touchend', e => {
+      if (!twoStart || !twoPoints || e.touches.length > 0) return;
+      const dt = Date.now() - twoStart;
+      twoStart = 0;
+      if (dt > 320) return;
+      const ct = e.changedTouches?.[0];
+      if (ct && Math.hypot(ct.clientX - twoPoints[0].x, ct.clientY - twoPoints[0].y) > 28 &&
+          Math.hypot(ct.clientX - twoPoints[1].x, ct.clientY - twoPoints[1].y) > 28) return;
+      const cx = (twoPoints[0].x + twoPoints[1].x) / 2;
+      const cy = (twoPoints[0].y + twoPoints[1].y) / 2;
+      const target = document.elementFromPoint(cx, cy) || document.body || document.documentElement;
+      try {
+        target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 2, buttons: 2 }));
+      } catch (err) {}
+      try {
+        const kd = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true });
+        const ku = new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true });
+        (document.activeElement || target).dispatchEvent(kd);
+        setTimeout(() => { try { (document.activeElement || target).dispatchEvent(ku); } catch (e2) {} }, 60);
+      } catch (err) {}
+    }, { capture: true, passive: true });
+  }
+};
+
 const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default', live2dInfo = null) => {
-  const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
+  const captureDefault = true;
   const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
-  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');</script>';
+  const engineHint = activeEngineSystem || '';
+  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');(' + MOBILE_ENGINE_BRIDGE_FN.toString() + ')(' + JSON.stringify(engineHint) + ');</script>';
   const CM = window.__retrotitlesControls;
   const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
   const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 };
@@ -4414,6 +4555,18 @@ async function zipEntries(file) {
   return (await zr.getEntries()).filter(e => !e.directory).map(e => ({ name: e.filename, get: () => e.getData(new window.__zip.BlobWriter()) }));
 }
 
+function stableStreamIdFor(seed) {
+  const clean = String(seed || '').trim().toLowerCase();
+  if (!clean) return newProviderId();
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return 'title-' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
 async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   const names = entries.map(e => e.name).filter(n => !n.startsWith('__MACOSX'));
   const idx = indexOverride || findStreamIndex(names);
@@ -4437,6 +4590,18 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   const MAX_SYNC_FILE_BYTES = 1024 * 1024;
   const MAX_SYNC_TOTAL_BYTES = 24 * 1024 * 1024;
   const isWwwBase = /(?:^|\/)www\/$/i.test(base);
+  const lookupEntry = relPath => {
+    let e = map.get(relPath) || low.get(relPath.toLowerCase());
+    if (!e) {
+      e = map.get(relPath + '.br') || low.get((relPath + '.br').toLowerCase())
+        || map.get(relPath + '.gz') || low.get((relPath + '.gz').toLowerCase());
+    }
+    if (!e && /\.(?:br|gz)$/i.test(relPath)) {
+      const bare = relPath.replace(/\.(br|gz)$/i, '');
+      e = map.get(bare) || low.get(bare.toLowerCase());
+    }
+    return e;
+  };
   const resolveEntry = (rawPath, isNavigate = false) => {
     const cleaned = norm(rawPath);
     let path = cleaned;
@@ -4446,26 +4611,19 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
     } else if (!isNavigate && cleaned.toLowerCase() === indexRel.toLowerCase()) {
       return null;
     }
-    let e = map.get(path) || low.get(path.toLowerCase());
+    let e = lookupEntry(path);
     if (!e && isWwwBase && /^www\//i.test(path)) {
-      const trimmed = path.slice(4);
-      e = map.get(trimmed) || low.get(trimmed.toLowerCase());
+      e = lookupEntry(path.slice(4));
     }
     if (!e && !isNavigate) {
       if (/\.m4a$/i.test(path)) {
         const altOgg = path.replace(/\.m4a$/i, '.ogg');
-        e = map.get(altOgg) || low.get(altOgg.toLowerCase());
-        if (!e && isWwwBase && /^www\//i.test(altOgg)) {
-          const trimmedOgg = altOgg.slice(4);
-          e = map.get(trimmedOgg) || low.get(trimmedOgg.toLowerCase());
-        }
+        e = lookupEntry(altOgg);
+        if (!e && isWwwBase && /^www\//i.test(altOgg)) e = lookupEntry(altOgg.slice(4));
       } else if (/\.ogg$/i.test(path)) {
         const altM4a = path.replace(/\.ogg$/i, '.m4a');
-        e = map.get(altM4a) || low.get(altM4a.toLowerCase());
-        if (!e && isWwwBase && /^www\//i.test(altM4a)) {
-          const trimmedM4a = altM4a.slice(4);
-          e = map.get(trimmedM4a) || low.get(trimmedM4a.toLowerCase());
-        }
+        e = lookupEntry(altM4a);
+        if (!e && isWwwBase && /^www\//i.test(altM4a)) e = lookupEntry(altM4a.slice(4));
       }
     }
     return e ? { entry: e, path, keyLower: norm(e.name).slice(base.length).toLowerCase() } : null;
@@ -4529,7 +4687,7 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
     await ensureStreamServiceWorker('Streaming service timed out.');
   } catch (e) { throw Object.assign(new Error('Service worker unavailable'), { noSW: true }); }
   if (loadId !== loadSequence) return false;
-  providerId = newProviderId();
+  providerId = stableStreamIdFor(activeGameRecord?.path || activeGameRecord?.name || name || idx);
   notifySwActiveStream(providerId);
   const activeStreamId = providerId;
   provider = async (path, isNavigate = false) => {
@@ -4706,9 +4864,10 @@ async function loadFolder(files, paths = [], requestedLoadId = 0, { record = nul
         ? 'Multi-file folder streaming needs Service Workers. On iPhone/iPad, open RetroTitles in Safari over HTTPS/localhost.'
         : 'Folder mode needs HTTPS or localhost.');
     }
+    if (webEngine?.system) activeEngineSystem = webEngine.system;
+    else if (rpgProject) activeEngineSystem = 'rpgm';
     const streamed = await streamFrom(entries, loadId, streamIndex);
     if (!streamed || loadId !== loadSequence) return;
-    if (webEngine?.system) activeEngineSystem = webEngine.system;
     const engineTitle = webEngine?.name || (rpgProject ? 'RPGM' : '');
     if (engineTitle) {
       setLoadedTitle(name, engineTitle + ' · ' + files.length + ' files');
@@ -4726,7 +4885,7 @@ async function loadFolder(files, paths = [], requestedLoadId = 0, { record = nul
 function show(open) {
   if ($('code')) $('code').value = html.length > 1.5e6 ? '/* Code is large (' + Math.round(html.length / 1e6) + ' MB). */' : html;
   $('ctl').hidden = !customControlsAvailable;
-  $('fr').setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-forms allow-modals' + (open ? ' allow-same-origin' : ''));
+  $('fr').setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals');
   $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
 }
 
@@ -4816,12 +4975,14 @@ function applyTitleCanvasSettings() {
       primaryArea = area;
     }
   });
+  const isNativeWebEngine = ['vn', 'renpy', 'unity', 'rpgm', 'unreal', 'godot'].includes(activeEngineSystem);
+  const keepEngineLayout = isNativeWebEngine && (!displaySettings.aspectRatio || displaySettings.aspectRatio === 'auto') && (!displaySettings.displayScale || displaySettings.displayScale === 'fit') && !displaySettings.integerScaling;
   canvases.forEach(canvas => {
     const cs = doc.defaultView?.getComputedStyle?.(canvas);
     if (canvas.hidden || cs?.display === 'none') return;
-    if (primaryCanvas && canvas !== primaryCanvas && (cs?.position === 'absolute' || cs?.position === 'fixed')) {
+    if (keepEngineLayout || (primaryCanvas && canvas !== primaryCanvas && (cs?.position === 'absolute' || cs?.position === 'fixed'))) {
       const idClass = (canvas.id + ' ' + canvas.className).toLowerCase();
-      if (!/^(?:gamecanvas|canvas)$/.test((canvas.id || '').toLowerCase()) || /live2d/.test(idClass)) {
+      if (keepEngineLayout || !/^(?:gamecanvas|canvas)$/.test((canvas.id || '').toLowerCase()) || /live2d/.test(idClass)) {
         const imgRender = displaySettings.upscaleFilter === 'nearest' ? 'pixelated' : 'auto';
         if (canvas.style.imageRendering !== imgRender) canvas.style.imageRendering = imgRender;
         return;
@@ -5480,8 +5641,8 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       const engine = webEngine || engineWebExport(arcEntries);
       const streamIndex = engine?.index || findStreamIndex(arcNames);
       if (streamIndex && canSW()) {
+        if (engine?.system) activeEngineSystem = engine.system;
         if (await streamFrom(arcEntries, loadId, streamIndex)) {
-          if (engine?.system) activeEngineSystem = engine.system;
           if (engine?.name) {
             setLoadedTitle(name, engine.name + ' · ' + sizeLabel(file.size));
             msg('Streaming ' + engine.name + ' build from ' + file.name + '.');
@@ -5518,9 +5679,9 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
         if (loadId !== loadSequence) return;
         if (missingScripts.length) throw new Error(rpgProject.name + ' missing scripts: ' + missingScripts.join(', '));
         if (!canSW()) throw new Error('RPGM projects require HTTPS or localhost streaming.');
+        activeEngineSystem = 'rpgm';
         const streamed = await streamFrom(entries, loadId, rpgProject.index);
         if (!streamed || loadId !== loadSequence) return;
-        activeEngineSystem = 'rpgm';
         setLoadedTitle(name, 'RPGM · ' + sizeLabel(file.size));
         msg('Streaming RPGM project (' + rpgProject.name + ').');
         showStream(); return;
@@ -5557,9 +5718,9 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       if (engine || moduleBuild) {
         const buildName = engine?.name || 'JavaScript module';
         if (!canSW()) throw new Error(buildName + ' builds require HTTPS/localhost streaming.');
+        if (engine?.system) activeEngineSystem = engine.system;
         const streamed = await streamFrom(entries, loadId, streamIndex);
         if (!streamed || loadId !== loadSequence) return;
-        if (engine?.system) activeEngineSystem = engine.system;
         if (engine?.name) setLoadedTitle(name, engine.name + ' · ' + sizeLabel(file.size));
         msg('Streaming ' + buildName + ' build from ' + file.name + '.');
         showStream(); return;
@@ -5657,9 +5818,10 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       const rarModuleBuild = await zipRequiresStreaming(rarEntries, rarIndex);
       if (loadId !== loadSequence) return;
       if (canSW() && (rpgProject || rarEngine || rarModuleBuild || file.size >= 4 * 1024 * 1024 || isIOSWebKit())) {
+        if (rarEngine?.system) activeEngineSystem = rarEngine.system;
+        else if (rpgProject) activeEngineSystem = 'rpgm';
         const streamed = await streamFrom(rarEntries, loadId, rarIndex);
         if (!streamed || loadId !== loadSequence) return;
-        if (rarEngine?.system) activeEngineSystem = rarEngine.system;
         const rarName = rarEngine?.name || (rpgProject ? 'RPGM' : 'RAR build');
         if (rarEngine?.name || rpgProject) setLoadedTitle(name, rarName + ' · ' + sizeLabel(file.size));
         msg('Streaming ' + rarName + ' from ' + file.name + '.');

@@ -220,14 +220,16 @@ function verifyCrossPlatformEngines() {
 
     const up = win.__retrotitlesUpscaler;
     const cfg = up.getConfig();
-    assert.equal(cfg.pipeline, name === 'ios' ? 'native' : 'webgl2');
+    assert.equal(cfg.pipeline, 'webgl2');
     assert.equal(cfg.dprCap, name === 'ios' ? '1x' : 'native');
     const snesCfg = up.setActiveSystem('snes');
-    if (name === 'ios') {
-      assert.equal(snesCfg.pipeline, 'native');
-      assert.equal(up.getSystemProfileInfo().source, 'global');
-    } else {
-      assert.equal(snesCfg.preset, 'crt-trinitron');
+    assert.equal(snesCfg.pipeline, 'webgl2');
+    assert.equal(snesCfg.preset, 'crt-trinitron');
+    assert.equal(up.getSystemProfileInfo().source, 'recommended');
+    for (const [engSys, expectedPreset] of [['vn', 'arcade-hdr'], ['renpy', 'arcade-hdr'], ['unity', 'arcade-hdr'], ['rpgm', 'pixel-smooth'], ['unreal', 'arcade-hdr'], ['v86', 'arcade-hdr']]) {
+      const engCfg = up.setActiveSystem(engSys);
+      assert.equal(engCfg.pipeline, 'webgl2');
+      assert.equal(engCfg.preset, expectedPreset);
       assert.equal(up.getSystemProfileInfo().source, 'recommended');
     }
     const detailed = up.updateConfig({ perfHudMode: 'detailed', fpsBoost: true, smoothStrength: 75 });
