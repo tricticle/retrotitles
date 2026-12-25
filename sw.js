@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v24';
+const SHELL_CACHE = 'retrotitles-shell-v25';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -16,6 +16,7 @@ const SHELL_FILES = [
   './launcher.js',
   './pwa.js',
   './jszip.min.js',
+  './runtime/audio/ogg-vorbis-decoder.min.js',
   './favicon.svg',
   './manifest.webmanifest'
 ];

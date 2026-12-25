@@ -232,6 +232,148 @@ function verifyCrossPlatformEngines() {
   console.log('PASS cross-platform Desktop, Android, and iOS Safari engine unit checks');
 }
 
+async function verifyAudioPatch() {
+  const launcherSrc = fs.readFileSync(path.join(ROOT, 'launcher.js'), 'utf8');
+  const startMarker = 'const AUDIO_PATCH_FN = function (oggDecoderUrl) {';
+  const endMarker = '\n};\n\nconst addCtl =';
+  const startIdx = launcherSrc.indexOf(startMarker);
+  assert.ok(startIdx >= 0, 'Could not find AUDIO_PATCH_FN in launcher.js');
+  const endIdx = launcherSrc.indexOf(endMarker, startIdx);
+  assert.ok(endIdx > startIdx, 'Could not find end of AUDIO_PATCH_FN in launcher.js');
+  const fnExpr = launcherSrc.slice(startIdx + 'const AUDIO_PATCH_FN = '.length, endIdx + 2);
+
+  const makeOggBytes = () => new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00, 0x00]);
+  const makeHarness = ({ canPlayVorbis, nativeImpl, wasmImpl, fetchImpl }) => {
+    class MockElement { setAttribute() {} }
+    class MockHTMLMediaElement extends MockElement {
+      constructor() { super(); this._src = ''; }
+      get src() { return this._src; }
+      set src(v) { this._src = String(v || ''); }
+      getAttribute(k) { return k === 'src' ? this._src : ''; }
+      load() {}
+      play() { return Promise.resolve(); }
+    }
+    class MockAudioContext {
+      constructor() { this.state = 'running'; this.destination = {}; }
+      createBuffer(ch, len, sr) {
+        return { numberOfChannels: ch, length: len, sampleRate: sr, copyToChannel() {}, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() { return { connect() {}, start() {} }; }
+      resume() { return Promise.resolve(); }
+      decodeAudioData(buf, ok, err) { return nativeImpl(buf, ok, err); }
+    }
+    const win = {
+      addEventListener() {},
+      document: {
+        createElement: tag => tag === 'audio'
+          ? { canPlayType: type => (canPlayVorbis === true && type.includes('vorbis') ? 'probably' : (canPlayVorbis === 'maybe' ? 'maybe' : '')) }
+          : {},
+        head: { appendChild() {} },
+        documentElement: { appendChild() {} }
+      },
+      AudioContext: MockAudioContext,
+      HTMLMediaElement: MockHTMLMediaElement,
+      Element: MockElement,
+      Audio: function (src) { const el = new MockHTMLMediaElement(); if (src) el.src = src; return el; },
+      fetch: fetchImpl || (() => Promise.reject(new Error('offline'))),
+      URL,
+      Blob,
+      'ogg-vorbis-decoder': {
+        OggVorbisDecoder: class {
+          constructor() { this.ready = Promise.resolve(); }
+          decodeFile(bytes) { return wasmImpl(bytes); }
+          reset() { return Promise.resolve(); }
+        }
+      }
+    };
+    win.window = win;
+    const ctx = vm.createContext({ ...win, Uint8Array, ArrayBuffer, DataView, Promise, Set, Error, console, setTimeout, clearTimeout });
+    const patchFn = vm.runInContext('(' + fnExpr + ')', ctx, { filename: 'audio-patch.js' });
+    patchFn('https://retrotitles.local/runtime/audio/ogg-vorbis-decoder.min.js');
+    return { ctx: new win.AudioContext(), win, MockHTMLMediaElement };
+  };
+
+  // 1. Native Ogg supported -> uses native first; falls back to WASM on failure
+  {
+    let nativeCalls = 0, wasmCalls = 0;
+    const { ctx } = makeHarness({
+      canPlayVorbis: true,
+      nativeImpl: () => { nativeCalls++; return Promise.resolve({ tag: 'native-ok' }); },
+      wasmImpl: () => { wasmCalls++; return Promise.resolve({ samplesDecoded: 4, sampleRate: 44100, channelData: [new Float32Array(4)] }); }
+    });
+    const out = await ctx.decodeAudioData(makeOggBytes().buffer);
+    assert.equal(out.tag, 'native-ok');
+    assert.equal(nativeCalls, 1);
+    assert.equal(wasmCalls, 0);
+  }
+  {
+    let nativeCalls = 0, wasmCalls = 0;
+    const { ctx } = makeHarness({
+      canPlayVorbis: true,
+      nativeImpl: () => { nativeCalls++; return Promise.reject(new Error('native failed')); },
+      wasmImpl: () => { wasmCalls++; return Promise.resolve({ samplesDecoded: 8, sampleRate: 44100, channelData: [new Float32Array(8)] }); }
+    });
+    const out = await ctx.decodeAudioData(makeOggBytes().buffer);
+    assert.equal(out.length, 8);
+    assert.equal(nativeCalls, 1);
+    assert.equal(wasmCalls, 1);
+  }
+
+  // 2. Native Ogg NOT supported (even if canPlayType('audio/ogg') returns 'maybe') -> WASM first, falls back to native (e.g. Opus-in-Ogg)
+  {
+    let nativeCalls = 0, wasmCalls = 0;
+    const { ctx } = makeHarness({
+      canPlayVorbis: 'maybe',
+      nativeImpl: () => { nativeCalls++; return Promise.resolve({ tag: 'native-opus' }); },
+      wasmImpl: () => { wasmCalls++; return Promise.reject(new Error('unsupported codec opus')); }
+    });
+    const out = await ctx.decodeAudioData(makeOggBytes().buffer);
+    assert.equal(out.tag, 'native-opus');
+    assert.equal(wasmCalls, 1);
+    assert.equal(nativeCalls, 1);
+  }
+
+  // 3. successCb throwing must NOT invoke errorCb or trigger a second fallback decode
+  {
+    let nativeCalls = 0, wasmCalls = 0, errCalled = false;
+    const { ctx } = makeHarness({
+      canPlayVorbis: true,
+      nativeImpl: () => { nativeCalls++; return Promise.resolve({ tag: 'native-ok' }); },
+      wasmImpl: () => { wasmCalls++; return Promise.resolve({ samplesDecoded: 4, sampleRate: 44100, channelData: [new Float32Array(4)] }); }
+    });
+    await assert.rejects(() => ctx.decodeAudioData(
+      makeOggBytes().buffer,
+      () => { throw new Error('game callback bug'); },
+      () => { errCalled = true; }
+    ), /game callback bug/);
+    assert.equal(errCalled, false);
+    assert.equal(nativeCalls, 1);
+    assert.equal(wasmCalls, 0);
+  }
+
+  // 4. transcodeOggMedia clears __rtOggLoading on failure so retries work
+  {
+    let fetches = 0;
+    const { win } = makeHarness({
+      canPlayVorbis: false,
+      nativeImpl: () => Promise.reject(new Error('no native')),
+      wasmImpl: () => Promise.reject(new Error('no wasm')),
+      fetchImpl: () => { fetches++; return Promise.reject(new Error('network blip')); }
+    });
+    const el = new win.Audio();
+    el.src = 'https://retrotitles.local/audio/bgm/Theme1.ogg';
+    await el.__rtOggPromise;
+    assert.equal(el.__rtOggLoading, '');
+    el.src = 'https://retrotitles.local/audio/bgm/Theme1.ogg';
+    await el.__rtOggPromise;
+    assert.equal(fetches, 2);
+  }
+
+  console.log('PASS RPG Maker AUDIO_PATCH_FN native/WASM fallback, callback isolation, and retry checks');
+}
+
 verifyStaticAndRuntimeAssets();
 await verifyServerEndpoints();
 verifyCrossPlatformEngines();
+await verifyAudioPatch();
+

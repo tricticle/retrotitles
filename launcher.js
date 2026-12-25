@@ -2719,14 +2719,17 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
   let oggQueue = Promise.resolve();
 
   const isOggMagic = buf => {
-    if (!buf || buf.byteLength < 4) return false;
-    const view = new Uint8Array(buf, 0, 4);
+    if (!buf) return false;
+    const view = ArrayBuffer.isView(buf)
+      ? new Uint8Array(buf.buffer, buf.byteOffset, Math.min(4, buf.byteLength))
+      : (buf.byteLength >= 4 ? new Uint8Array(buf, 0, 4) : null);
+    if (!view || view.byteLength < 4) return false;
     return view[0] === 0x4f && view[1] === 0x67 && view[2] === 0x67 && view[3] === 0x53;
   };
   let nativeOggSupported = false;
   try {
     const a = document.createElement('audio');
-    nativeOggSupported = Boolean(a && (a.canPlayType('audio/ogg; codecs="vorbis"') || a.canPlayType('audio/ogg')));
+    nativeOggSupported = Boolean(a && a.canPlayType('audio/ogg; codecs="vorbis"') === 'probably');
   } catch (e) {}
 
   const ensureOggDecoder = () => {
@@ -2757,9 +2760,7 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
     const job = oggQueue.then(async () => {
       const dec = await ensureOggDecoder();
       try {
-        const res = await dec.decodeFile(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-        await dec.reset?.();
-        return res;
+        return await dec.decodeFile(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
       } catch (err) {
         try { await dec.reset?.(); } catch (e) {}
         throw err;
@@ -2858,27 +2859,54 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
     window[name] = Wrapped;
     const origDecode = Orig.prototype.decodeAudioData;
     if (typeof origDecode === 'function' && !origDecode.__rtOggWrapped) {
+      const extractBytes = input => {
+        if (input instanceof ArrayBuffer) return new Uint8Array(input);
+        if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+        return null;
+      };
+      const callNativeDecode = (ctx, buf) => new Promise((resolve, reject) => {
+        let settled = false;
+        const done = fn => val => { if (!settled) { settled = true; fn(val); } };
+        let res;
+        try {
+          res = origDecode.call(ctx, buf, done(resolve), done(reject));
+        } catch (err) {
+          done(reject)(err);
+          return;
+        }
+        if (res && typeof res.then === 'function') {
+          res.then(done(resolve), done(reject));
+        }
+      });
+      const decodeWithWasm = async (ctx, bytes) => {
+        const res = await decodeOggPcm(bytes);
+        if (!res || !res.samplesDecoded || !res.channelData?.length) {
+          throw new Error('Empty Ogg Vorbis decode result');
+        }
+        const audioBuf = ctx.createBuffer(res.channelData.length, res.samplesDecoded, res.sampleRate || 44100);
+        for (let ch = 0; ch < res.channelData.length; ch++) {
+          if (typeof audioBuf.copyToChannel === 'function') audioBuf.copyToChannel(res.channelData[ch], ch);
+          else audioBuf.getChannelData(ch).set(res.channelData[ch]);
+        }
+        return audioBuf;
+      };
       const wrappedDecode = function (audioData, successCb, errorCb) {
         const ctx = this;
-        const isOgg = audioData instanceof ArrayBuffer && isOggMagic(audioData);
+        const rawBytes = extractBytes(audioData);
+        const isOgg = Boolean(rawBytes && isOggMagic(rawBytes));
         if (isOgg) {
-          const copy = new Uint8Array(audioData.slice(0));
-          const promise = decodeOggPcm(copy).then(res => {
-            if (!res || !res.samplesDecoded || !res.channelData?.length) {
-              throw new Error('Empty Ogg Vorbis decode result');
-            }
-            const audioBuf = ctx.createBuffer(res.channelData.length, res.samplesDecoded, res.sampleRate || 44100);
-            for (let ch = 0; ch < res.channelData.length; ch++) {
-              if (typeof audioBuf.copyToChannel === 'function') audioBuf.copyToChannel(res.channelData[ch], ch);
-              else audioBuf.getChannelData(ch).set(res.channelData[ch]);
-            }
+          const primaryCopy = rawBytes.slice();
+          const fallbackCopy = rawBytes.slice();
+          const decodePromise = nativeOggSupported
+            ? callNativeDecode(ctx, primaryCopy.buffer).catch(() => decodeWithWasm(ctx, fallbackCopy))
+            : decodeWithWasm(ctx, primaryCopy).catch(() => callNativeDecode(ctx, fallbackCopy.buffer));
+          return decodePromise.then(audioBuf => {
             if (typeof successCb === 'function') successCb(audioBuf);
             return audioBuf;
-          }).catch(err => {
+          }, err => {
             if (typeof errorCb === 'function') { errorCb(err); return undefined; }
             throw err;
           });
-          return promise;
         }
         if (successCb || errorCb) {
           return origDecode.call(ctx, audioData, successCb, errorCb);
@@ -2919,7 +2947,10 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
         mediaSrcDesc.set.call(el, finalUrl);
         try { if (typeof el.load === 'function') el.load(); } catch (e) {}
       })().catch(() => {
-        if (el.__rtOggToken === token) mediaSrcDesc.set.call(el, rawUrl);
+        if (el.__rtOggToken === token) {
+          el.__rtOggLoading = '';
+          mediaSrcDesc.set.call(el, rawUrl);
+        }
       }).finally(() => {
         if (el.__rtOggToken === token) el.__rtOggPromise = null;
       });
@@ -2936,6 +2967,7 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
         }
         this.__rtOriginalSrc = '';
         this.__rtOggLoading = '';
+        this.__rtTranscodeTried = '';
         return origSet.call(this, val);
       };
       wrappedSet.__rtOggWrapped = true;
@@ -2957,6 +2989,7 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
             }
             this.__rtOriginalSrc = '';
             this.__rtOggLoading = '';
+            this.__rtTranscodeTried = '';
           }
           return origSetAttr.call(this, name, value);
         };
@@ -2988,9 +3021,10 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
             return p.catch(err => {
               if (err?.name === 'NotAllowedError') {
                 blockedMedia.add(el);
-              } else if (!nativeOggSupported && err?.name === 'NotSupportedError' && (el.__rtOriginalSrc || el.currentSrc || el.getAttribute?.('src'))) {
+              } else if (err?.name === 'NotSupportedError' && (el.__rtOriginalSrc || el.currentSrc || el.getAttribute?.('src'))) {
                 const candidate = el.__rtOriginalSrc || el.currentSrc || el.getAttribute('src');
-                if (candidate && !/^(?:blob:|data:)/i.test(candidate)) {
+                if (candidate && !/^(?:blob:|data:)/i.test(candidate) && el.__rtTranscodeTried !== candidate) {
+                  el.__rtTranscodeTried = candidate;
                   transcodeOggMedia(el, candidate);
                   if (el.__rtOggPromise) {
                     return el.__rtOggPromise.then(() => origMediaPlay.call(el).catch(e2 => {
@@ -4319,19 +4353,20 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
       e = map.get(trimmed) || low.get(trimmed.toLowerCase());
     }
     if (!e && !isNavigate) {
-      if (/\.m4a$/i.test(path)) {
-        const altOgg = path.replace(/\.m4a$/i, '.ogg');
-        e = map.get(altOgg) || low.get(altOgg.toLowerCase());
-        if (!e && isWwwBase && /^www\//i.test(altOgg)) {
-          const trimmedOgg = altOgg.slice(4);
-          e = map.get(trimmedOgg) || low.get(trimmedOgg.toLowerCase());
-        }
-      } else if (/\.ogg$/i.test(path)) {
-        const altM4a = path.replace(/\.ogg$/i, '.m4a');
-        e = map.get(altM4a) || low.get(altM4a.toLowerCase());
-        if (!e && isWwwBase && /^www\//i.test(altM4a)) {
-          const trimmedM4a = altM4a.slice(4);
-          e = map.get(trimmedM4a) || low.get(trimmedM4a.toLowerCase());
+      const audioSwap = [
+        [/\.m4a$/i, '.ogg'],
+        [/\.ogg$/i, '.m4a'],
+        [/\.rpgmvm$/i, '.rpgmvo'],
+        [/\.rpgmvo$/i, '.rpgmvm'],
+        [/\.m4a_$/i, '.ogg_'],
+        [/\.ogg_$/i, '.m4a_']
+      ].find(([re]) => re.test(path));
+      if (audioSwap) {
+        const altPath = path.replace(audioSwap[0], audioSwap[1]);
+        e = map.get(altPath) || low.get(altPath.toLowerCase());
+        if (!e && isWwwBase && /^www\//i.test(altPath)) {
+          const trimmedAlt = altPath.slice(4);
+          e = map.get(trimmedAlt) || low.get(trimmedAlt.toLowerCase());
         }
       }
     }
