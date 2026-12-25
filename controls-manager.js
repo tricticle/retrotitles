@@ -105,7 +105,8 @@
     NumpadAdd: [107, 'NumpadAdd', '+', 'add', 'Num +'],
     NumpadSubtract: [109, 'NumpadSubtract', '-', 'subtract', 'Num -'],
     NumpadDecimal: [110, 'NumpadDecimal', '.', 'decimal point', 'Num .'],
-    NumpadDivide: [111, 'NumpadDivide', '/', 'divide', 'Num /']
+    NumpadDivide: [111, 'NumpadDivide', '/', 'divide', 'Num /'],
+    NumpadEnter: [13, 'NumpadEnter', 'Enter', 'enter', 'Num Enter']
   };
   for (let i = 1; i <= 12; i++) {
     SPECIAL_KEYS['F' + i] = [111 + i, 'F' + i, 'F' + i, 'f' + i, 'F' + i];
@@ -125,7 +126,7 @@
       ...letters, ...digits, ...fkeys,
       'Comma', 'Period', 'Slash', 'Semicolon', 'Quote', 'BracketLeft', 'BracketRight', 'Backslash', 'Minus', 'Equal', 'Backquote',
       'Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Delete',
-      ...numpad, 'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadDecimal'
+      ...numpad, 'NumpadEnter', 'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide', 'NumpadDecimal'
     ];
   }
   const KEY_OPTIONS = buildKeyOptionsList();

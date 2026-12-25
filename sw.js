@@ -1,5 +1,5 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v25';
+const SHELL_CACHE = 'retrotitles-shell-v26';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
@@ -266,13 +266,22 @@ self.addEventListener('fetch', event => {
         if (!relPath) {
           return new Response('Not found: /', { status: 404, headers: streamHeaders('text/plain; charset=utf-8') });
         }
-        if (!relPath.startsWith('runtime/')) {
+        if (!relPath.startsWith('runtime/') && relPath !== 'sw.js') {
           return handleGameFile(request, streamId, relPath);
         }
       }
-      if (request.method !== 'GET' || request.headers.has('range')) return fetch(request);
+      if (request.headers.has('range')) return fetch(request);
+      const isHead = request.method === 'HEAD';
+      const cacheKey = isHead ? new Request(request.url, { method: 'GET' }) : request;
       const shellCache = await caches.open(SHELL_CACHE);
-      const shellMatch = await shellCache.match(request);
+      const shellMatch = await shellCache.match(cacheKey);
+      if (isHead) {
+        const match = shellMatch || await (await caches.open(RUNTIME_CACHE)).match(cacheKey);
+        if (match) {
+          return new Response(null, { status: match.status, statusText: match.statusText, headers: new Headers(match.headers) });
+        }
+        return fetch(request);
+      }
       if (shellMatch) return handleAppAsset(request, shellCache, false);
       const runtimeCache = await caches.open(RUNTIME_CACHE);
       return handleAppAsset(request, runtimeCache, relPath.startsWith('runtime/'));

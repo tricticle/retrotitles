@@ -372,8 +372,80 @@ async function verifyAudioPatch() {
   console.log('PASS RPG Maker AUDIO_PATCH_FN native/WASM fallback, callback isolation, and retry checks');
 }
 
+function verifyAuditFixes() {
+  // 1. Every key and alt in controls-manager.js PRESETS and ACTIONS resolves to a non-zero keyCode
+  const storage = new Map();
+  const win = {
+    location: { href: 'https://retrotitles.local/' },
+    localStorage: {
+      getItem: k => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k)
+    },
+    navigator: { userAgent: 'Chrome/131', platform: 'Win32', maxTouchPoints: 0, getGamepads: () => [] },
+    document: { createElement: () => ({ style: {}, addEventListener: () => {} }), getElementById: () => null, documentElement: { dataset: {} } },
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+  win.window = win;
+  const ctx = vm.createContext({ ...win, console });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'controls-manager.js'), 'utf8'), ctx, { filename: 'controls-manager.js' });
+  const cm = win.__retrotitlesControls;
+  assert.ok(cm.keySpec('NumpadEnter').keyCode === 13, 'NumpadEnter must resolve to keyCode 13');
+  assert.ok(cm.KEY_OPTIONS.includes('NumpadEnter'), 'KEY_OPTIONS must include NumpadEnter');
+  for (const action of cm.ACTIONS) {
+    if (action.defaultKey) {
+      assert.ok(cm.keySpec(action.defaultKey).keyCode > 0, `Action ${action.id} defaultKey ${action.defaultKey} unresolved`);
+    }
+    if (action.defaultAlt) {
+      assert.ok(cm.keySpec(action.defaultAlt).keyCode > 0, `Action ${action.id} defaultAlt ${action.defaultAlt} unresolved`);
+    }
+  }
+  for (const [presetName, preset] of Object.entries(cm.PRESETS)) {
+    for (const [actionId, bind] of Object.entries(preset.bindings || {})) {
+      if (bind?.key) {
+        assert.ok(cm.keySpec(bind.key).keyCode > 0, `Preset ${presetName}.${actionId} key ${bind.key} unresolved`);
+      }
+      if (bind?.alt) {
+        assert.ok(cm.keySpec(bind.alt).keyCode > 0, `Preset ${presetName}.${actionId} alt ${bind.alt} unresolved`);
+      }
+    }
+  }
+
+  // 2. sw.js guards sw.js from stream interception and handles HEAD cache lookups via GET
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  assert.ok(swSrc.includes("relPath !== 'sw.js'"), 'sw.js must guard sw.js from active game stream interception');
+  assert.ok(swSrc.includes("const cacheKey = isHead ? new Request(request.url, { method: 'GET' }) : request;"), 'sw.js must resolve HEAD requests against GET cache entries');
+
+  // 3. file-manager.js writeRecord queries full records via index instead of getSummaryRecords()
+  const fmSrc = fs.readFileSync(path.join(ROOT, 'file-manager.js'), 'utf8');
+  const writeRecIdx = fmSrc.indexOf('async function writeRecord(');
+  const writeRecBody = writeRecIdx >= 0 ? fmSrc.slice(writeRecIdx, writeRecIdx + 2000) : '';
+  assert.ok(writeRecBody.includes("index('parentArchiveId').getAll(previous.id)"), 'file-manager.js writeRecord must fetch full child records from IndexedDB');
+  assert.ok(!writeRecBody.includes('getSummaryRecords()'), 'file-manager.js writeRecord must not overwrite child records with summary objects');
+
+  // 4. backup-manager.js restricts cover MIME types (no SVG) and catches localStorage errors
+  const bmSrc = fs.readFileSync(path.join(ROOT, 'backup-manager.js'), 'utf8');
+  assert.ok(bmSrc.includes('ALLOWED_COVER_TYPES'), 'backup-manager.js must enforce ALLOWED_COVER_TYPES');
+  const coverSetMatch = bmSrc.match(/ALLOWED_COVER_TYPES\s*=\s*new\s+Set\(\[([^\]]+)\]\)/);
+  assert.ok(coverSetMatch && !coverSetMatch[1].includes('svg'), 'ALLOWED_COVER_TYPES must exclude image/svg+xml');
+  assert.ok(bmSrc.includes('skippedSettings'), 'backup-manager.js must catch per-key localStorage.setItem errors');
+
+  // 5. launcher.js runtime probe requires res.ok and .7z branch validates RPG Maker projects
+  const launcherSrc = fs.readFileSync(path.join(ROOT, 'launcher.js'), 'utf8');
+  assert.ok(launcherSrc.includes('if (res.ok) {'), 'launcher.js checkRuntimeAssets must require res.ok');
+  assert.ok(!launcherSrc.includes('if (res.ok || res.status !== 404)'), 'launcher.js checkRuntimeAssets must not treat 403/500 as available');
+  const sevenZIdx = launcherSrc.indexOf("if (ext === '7z') {");
+  const sevenZBody = sevenZIdx >= 0 ? launcherSrc.slice(sevenZIdx, sevenZIdx + 1600) : '';
+  assert.ok(sevenZBody.includes('isDesktopRpgMaker(arcNames)'), 'launcher.js .7z branch must check isDesktopRpgMaker');
+  assert.ok(sevenZBody.includes('inspectRpgMaker(arcNames)'), 'launcher.js .7z branch must check inspectRpgMaker');
+
+  console.log('PASS audit regression checks (controls, sw.js, IndexedDB, backup, runtime probe, 7z)');
+}
+
 verifyStaticAndRuntimeAssets();
 await verifyServerEndpoints();
 verifyCrossPlatformEngines();
 await verifyAudioPatch();
+verifyAuditFixes();
 

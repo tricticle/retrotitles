@@ -190,7 +190,11 @@
    if(previous){
     previous.superseded=true;
     const replacedChildren=isArchive(record.name)&&previous.hash!==record.hash
-     ?(await getSummaryRecords()).filter(item=>item.parentArchiveId===previous.id&&!item.superseded):[];
+     ?(await new Promise((resolve,reject)=>{
+       const req=db.transaction(STORE,'readonly').objectStore(STORE).index('parentArchiveId').getAll(previous.id);
+       req.onsuccess=()=>resolve((req.result||[]).filter(item=>!item.superseded));
+       req.onerror=()=>reject(req.error||new Error('Could not read archive children.'));
+      })):[];
     const transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
     store.put(previous);
     replacedChildren.forEach(item=>{item.superseded=true;store.put(item)});
@@ -657,11 +661,17 @@
     }
    });
    const webProjectFolders=[];
+   const seenWebFolders=new Set();
    current.filter(record=>/^index\.html?$/i.test(record.name)).forEach(record=>{
     const slash=record.path.lastIndexOf('/');
     if(slash<0)return;
-    const path=record.path.slice(0,slash),contents=directoryContents.get(path.toLowerCase());
-    if(contents&&contents.records.length>1)webProjectFolders.push({...contents,name:path.split('/').pop(),isLibraryFolder:true,system:'browser',size:contents.records.reduce((total,item)=>total+item.size,0),addedAt:Math.max(...contents.records.map(item=>Number(item.addedAt)||0)),source:'folder'});
+    const path=record.path.slice(0,slash),folderKey=path.toLowerCase();
+    if(seenWebFolders.has(folderKey))return;
+    const contents=directoryContents.get(folderKey);
+    if(contents&&contents.records.length>1){
+     seenWebFolders.add(folderKey);
+     webProjectFolders.push({...contents,name:path.split('/').pop(),isLibraryFolder:true,system:'browser',size:contents.records.reduce((total,item)=>total+item.size,0),addedAt:Math.max(...contents.records.map(item=>Number(item.addedAt)||0)),source:'folder'});
+    }
    });
    const webProjectFiles=new Set(webProjectFolders.flatMap(folder=>folder.records.map(record=>record.path.toLowerCase())));
    const titles=[...current.filter(record=>isTitleFile(record)&&!webProjectFiles.has(record.path.toLowerCase())),...webProjectFolders];
@@ -1081,8 +1091,15 @@
    $('game-details-cover-preview').removeAttribute('src');$('game-details-cover-preview').hidden=true;
   });
   $('game-details-cover').addEventListener('change',event=>{
-   const file=event.target.files?.[0],preview=$('game-details-cover-preview');
+   const file=event.target.files?.[0],preview=$('game-details-cover-preview'),statusEl=$('game-details-status');
    if(!file)return;
+   if(file.size>12*1024*1024||!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)){
+    if(detailsPreviewUrl){URL.revokeObjectURL(detailsPreviewUrl);detailsPreviewUrl=null;}
+    preview.removeAttribute('src');preview.hidden=true;
+    if(statusEl)statusEl.textContent='Choose a PNG, JPEG, WebP, or GIF cover no larger than 12 MB.';
+    return;
+   }
+   if(statusEl)statusEl.textContent='';
    if(detailsPreviewUrl)URL.revokeObjectURL(detailsPreviewUrl);
    detailsPreviewUrl=URL.createObjectURL(file);preview.src=detailsPreviewUrl;preview.hidden=false;
    $('game-details-remove-cover').checked=false;

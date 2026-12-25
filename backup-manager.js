@@ -121,11 +121,13 @@
   if(!confirmed)return;
   const button=document.getElementById('backup-restore');button.disabled=true;
   try{
+   const ALLOWED_COVER_TYPES=new Set(['image/png','image/jpeg','image/webp','image/gif']);
    const coverFiles=[];
    for(const item of manifest.covers){
-    if(typeof item.key!=='string'||!item.key||!item.path.startsWith('covers/')||!String(item.type||'').startsWith('image/'))continue;
+    const coverType=String(item.type||'').toLowerCase();
+    if(typeof item.key!=='string'||!item.key||!item.path.startsWith('covers/')||!ALLOWED_COVER_TYPES.has(coverType))continue;
     const blob=await zip.file(item.path).async('blob');
-    if(blob.size<=12*1024*1024)coverFiles.push({key:item.key,blob:blob.slice(0,blob.size,item.type)});
+    if(blob.size<=12*1024*1024)coverFiles.push({key:item.key,blob:blob.slice(0,blob.size,coverType)});
    }
    const fileEntries=[];let totalFileBytes=0;
    for(const item of manifest.files){
@@ -149,10 +151,13 @@
    const libraryResult=await window.__retrotitlesFileBackup.restoreSnapshot({state:manifest.library,covers:coverFiles,files:fileEntries});
    const saveResult=await window.__retrotitlesSaveBackup.restoreSaves(saveEntries,{replace:shouldReplaceSaves});
    await window.__retrotitlesSaveBackup.refresh?.();
-   let restoredSettings=0;
-   for(const [key,value] of Object.entries(settings)){localStorage.setItem(key,value);restoredSettings++}
+   let restoredSettings=0,skippedSettings=0;
+   for(const [key,value] of Object.entries(settings)){
+    try{localStorage.setItem(key,value);restoredSettings++}
+    catch(prefErr){skippedSettings++;window.__retrotitlesLog?.('warn','Could not restore preference '+key+': '+prefErr.message,'backup')}
+   }
    await window.__retrotitlesRefreshFiles?.();
-   status('Restore complete: '+libraryResult.filesAdded+' new library file'+(libraryResult.filesAdded===1?'':'s')+', '+libraryResult.filesSkipped+' existing file'+(libraryResult.filesSkipped===1?'':'s')+' kept, '+saveResult.imported+' save state'+(saveResult.imported===1?'':'s')+' restored, '+saveResult.skipped+' existing save state'+(saveResult.skipped===1?'':'s')+' kept, '+restoredSettings+' preference'+(restoredSettings===1?'':'s')+' applied.'+(restoredSettings?' Reload to apply imported preferences.':''));
+   status('Restore complete: '+libraryResult.filesAdded+' new library file'+(libraryResult.filesAdded===1?'':'s')+', '+libraryResult.filesSkipped+' existing file'+(libraryResult.filesSkipped===1?'':'s')+' kept, '+saveResult.imported+' save state'+(saveResult.imported===1?'':'s')+' restored, '+saveResult.skipped+' existing save state'+(saveResult.skipped===1?'':'s')+' kept, '+restoredSettings+' preference'+(restoredSettings===1?'':'s')+' applied'+(skippedSettings?' ('+skippedSettings+' skipped)':'')+'.'+(restoredSettings?' Reload to apply imported preferences.':''));
   }catch(error){status('Restore stopped: '+error.message);window.__retrotitlesLog?.('error','Could not restore a portable backup: '+error.message,'backup')}
   finally{button.disabled=false}
  }

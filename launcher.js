@@ -561,11 +561,13 @@ async function checkRuntimeAssets(system, cores) {
       const url = runtimeAssetUrl(path);
       try {
         const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
-        if (res.ok || res.status !== 404) {
+        if (res.ok) {
           found.push(path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, ''));
         }
       } catch (err) {
-        found.push(path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, ''));
+        if (!baseRoot.startsWith('runtime/')) {
+          found.push(path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, ''));
+        }
       }
     }
     return found;
@@ -1228,13 +1230,19 @@ async function inlineLive2dForStandaloneHtml(rawHtml) {
   for (const rp of ['runtime/live2d/live2dcubismcore.min.js', 'runtime/live2d/live2d.min.js', 'runtime/live2d/pixi-live2d-display.min.js']) {
     assets[rp] = await fetchLive2dRuntimeAsset(rp);
   }
+  let hasCoreTag = false, hasLegacyTag = false, hasPixiTag = false;
   let out = rawHtml.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])([^"']+)\2([^>]*)>\s*<\/script>/gi, (full, pre, quote, src) => {
     const rp = resolveLive2dRuntimePath(src);
-    if (!rp || !assets[rp]) return full;
+    if (!rp) return full;
+    if (rp.endsWith('live2dcubismcore.min.js')) hasCoreTag = true;
+    else if (rp.endsWith('live2d.min.js')) hasLegacyTag = true;
+    else if (rp.endsWith('pixi-live2d-display.min.js')) hasPixiTag = true;
+    if (!assets[rp]) return full;
     return `<script>${esc(assets[rp].text)}</script>`;
   });
-  const hasCore = /live2dcubismcore(?:\.min)?\.js|var Live2DCubismCore\b/i.test(out);
-  const hasLegacy = /(?:^|[/"'\\])live2d(?:\.min)?\.js|Live2DModelWebGL/i.test(out);
+  const hasCore = hasCoreTag || /\bLive2DCubismCore\b/.test(out);
+  const hasLegacy = hasLegacyTag || /\bLive2DModelWebGL\b/.test(out);
+  const hasPixi = hasPixiTag;
   const headScripts = [];
   if ((info.cubism4 || !info.cubism2) && !hasCore && assets['runtime/live2d/live2dcubismcore.min.js']) {
     headScripts.push(`<script>${esc(assets['runtime/live2d/live2dcubismcore.min.js'].text)}</script>`);
@@ -1246,6 +1254,18 @@ async function inlineLive2dForStandaloneHtml(rawHtml) {
     const m = /<head[^>]*>/i.exec(out);
     if (m) out = out.slice(0, m.index + m[0].length) + headScripts.join('') + out.slice(m.index + m[0].length);
     else out = headScripts.join('') + out;
+  }
+  if (info.pixiLive2d && !hasPixi && assets['runtime/live2d/pixi-live2d-display.min.js']) {
+    const pixiTag = `<script>${esc(assets['runtime/live2d/pixi-live2d-display.min.js'].text)}</script>`;
+    const pixiMatch = /<script\b[^>]*\bsrc\s*=\s*["'][^"']*pixi(?:\.min)?\.js(?:[?#][^"']*)?["'][^>]*>\s*<\/script>/i.exec(out);
+    if (pixiMatch) {
+      const pos = pixiMatch.index + pixiMatch[0].length;
+      out = out.slice(0, pos) + pixiTag + out.slice(pos);
+    } else {
+      const bodyEnd = /<\/body>/i.exec(out);
+      if (bodyEnd) out = out.slice(0, bodyEnd.index) + pixiTag + out.slice(bodyEnd.index);
+      else out += pixiTag;
+    }
   }
   return out;
 }
@@ -4141,7 +4161,7 @@ async function runPackCache(packKeys) {
   if (!setup) return;
   const wrap = $('setup-progress-wrap'), bar = $('setup-progress-bar'), text = $('setup-progress-text'), pct = $('setup-progress-pct');
   wrap.hidden = false;
-  let totalCached = 0;
+  let totalCached = 0, totalFailed = 0;
   try {
     for (const key of packKeys) {
       const res = await setup.cachePack(key, ({ done, total, current }) => {
@@ -4151,13 +4171,20 @@ async function runPackCache(packKeys) {
         text.textContent = 'Caching ' + current.split('/').pop() + '…';
       });
       totalCached += res.cached;
+      totalFailed += (res.failed?.length || 0);
     }
-    text.textContent = 'Cached ' + totalCached + ' runtime files for offline play.';
+    text.textContent = totalFailed
+      ? 'Cached ' + totalCached + ' runtime files (' + totalFailed + ' failed).'
+      : 'Cached ' + totalCached + ' runtime files for offline play.';
     bar.value = 100; pct.textContent = '100%';
-    $('local-runtime').checked = true;
-    $('runtime-note').hidden = false;
-    writeStoredValue('retrotitles-local-runtimes', 'true');
-    msg('Offline runtime setup complete (' + totalCached + ' assets cached).');
+    if (totalCached > 0) {
+      $('local-runtime').checked = true;
+      $('runtime-note').hidden = false;
+      writeStoredValue('retrotitles-local-runtimes', 'true');
+    }
+    msg(totalFailed
+      ? 'Offline runtime setup partially completed (' + totalCached + ' cached, ' + totalFailed + ' failed).'
+      : 'Offline runtime setup complete (' + totalCached + ' assets cached).', false, totalFailed ? 'warn' : 'info');
     await refreshSetupPanel();
   } catch (err) {
     text.textContent = 'Cache error: ' + err.message;
@@ -5299,10 +5326,25 @@ async function load(file, { ingested = false, source = 'picker', record = null, 
       const arcEntries = await extract7zEntries(buf, pct => msg('Unpacking 7z archive — ' + pct + '%', true, 'info', { done: pct, total: 100 }), () => loadId !== loadSequence);
       if (loadId !== loadSequence) return;
       if (await openArchiveGame(arcEntries, selectedCore, loadId)) return;
+      const arcNames = arcEntries.map(e => e.name);
+      if (isDesktopRpgMaker(arcNames)) throw new Error(desktopRpgMakerMessage);
+      const rpgProject = inspectRpgMaker(arcNames);
+      if (rpgProject?.missing.length) throw new Error(rpgProject.name + ' export incomplete. Missing: ' + rpgProject.missing.join(', '));
+      if (rpgProject) {
+        const missingScripts = await findMissingRpgMakerScripts(arcEntries, rpgProject.index);
+        if (loadId !== loadSequence) return;
+        if (missingScripts.length) throw new Error(rpgProject.name + ' missing scripts: ' + missingScripts.join(', '));
+      }
       const engine = engineWebExport(arcEntries);
-      const streamIndex = engine?.index || findStreamIndex(arcEntries.map(e => e.name));
-      if (streamIndex && canSW()) {
-        if (await streamFrom(arcEntries, loadId, streamIndex)) { showStream(); return; }
+      const streamIndex = rpgProject?.index || engine?.index || findStreamIndex(arcNames);
+      if (streamIndex) {
+        if (!canSW()) {
+          throw new Error((rpgProject?.name || engine?.name || 'Web') + ' builds inside 7z archives require HTTPS or localhost streaming.');
+        }
+        if (await streamFrom(arcEntries, loadId, streamIndex)) {
+          msg('Streaming ' + (rpgProject?.name || engine?.name || '7z build') + ' from ' + file.name + '.');
+          showStream(); return;
+        }
       }
       if (!selectedCore) {
         const chosen = await window.__retrotitlesSetup?.promptSystemChoice?.({ filename: file.name, ext: '7z', candidates: AMBIGUOUS_CANDIDATES.zip });
