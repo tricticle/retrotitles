@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>retrotitles — Local GameHub</title>
-<meta name="description" content="Local GameHub launcher for retro consoles, arcade, DOS, Flash, Python, RPG Maker, Godot, Unity, and browser games with WebGL2 upscaling and Auto-HDR.">
+<meta name="description" content="Local GameHub launcher for retro consoles, arcade, DOS, Flash, Python, RPG Maker, Godot, Unity, and browser games.">
 <meta name="theme-color" id="rt-theme-color" content="#f7f9fd">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,7 +17,6 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" crossorigin="anonymous">
 <link rel="stylesheet" href="launcher.css">
-<script src="upscaler.js" defer></script>
 <script src="setup-manager.js" defer></script>
 <script src="controls-manager.js" defer></script>
 <script>
@@ -102,15 +101,6 @@
 </script>
 </head>
 <body>
-<!-- SVG Sharpen Filter for cross-origin fallback -->
-<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
- <defs>
-  <filter id="rt-svg-sharpen" color-interpolation-filters="sRGB">
-   <feConvolveMatrix order="3" kernelMatrix="0 -0.45 0 -0.45 2.8 -0.45 0 -0.45 0" divisor="1" preserveAlpha="true"/>
-  </filter>
- </defs>
-</svg>
-
 <div class="hub-shell">
  <aside class="hub-rail" aria-label="GameHub Navigation">
   <div class="hub-brand">
@@ -213,8 +203,8 @@
       <div class="hub-spotlight-scrim"></div>
       <div class="hub-spotlight-body">
        <p id="spotlight-eyebrow" class="hub-eyebrow">Local Console Hub</p>
-       <h1 id="spotlight-title" class="hub-spotlight-title">Your local library, <em>upscaled.</em></h1>
-       <p id="spotlight-meta" class="hub-spotlight-meta">40+ retro systems · WebGL2 CAS &amp; Edge-XBR · Auto-HDR tone mapping · Offline streaming</p>
+       <h1 id="spotlight-title" class="hub-spotlight-title">Your local library, <em>ready.</em></h1>
+       <p id="spotlight-meta" class="hub-spotlight-meta">40+ retro systems · Instant native playback · Local saves · Offline streaming</p>
        <div class="hub-spotlight-actions">
         <button id="spotlight-play-btn" class="lp-primary" type="button"><svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="spotlight-play-label">Choose a game</span></button>
         <button id="spotlight-setup-btn" class="lp-button" type="button"><svg data-lucide="wrench" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Auto-Setup Runtimes</span></button>
@@ -277,10 +267,10 @@
     </section>
 
     <details class="lp-compatibility-card">
-     <summary><span>Supported formats, engines &amp; upscaling pipeline</span><span class="lp-compatibility-hint">40+ systems · WebGL2 Auto-HDR · Offline</span></summary>
+     <summary><span>Supported formats &amp; engines</span><span class="lp-compatibility-hint">40+ systems · Native playback · Offline</span></summary>
      <div class="lp-compatibility-content">
-      <p>RetroTitles streams and executes NES, SNES, GB/GBC, GBA, N64, DS, Genesis/CD/32X/Saturn, PlayStation, PSP, 3DO, Jaguar, Atari, Arcade/FBNeo/MAME, Amiga, C64, DOSBox Pure, Flash (.swf via Ruffle), Python (.py via Pyodide), RPG Maker MV/MZ, Live2D (Cubism 2.1 / 3 / 4 / 5), Godot Web, Unity WebGL, and HTML5 builds cleanly inside your browser.</p>
-      <p>The host WebGL2 Upscaler intercepts rendered game frames to apply real-time Contrast Adaptive Sharpening, Edge-XBR pixel smoothing, CRT Trinitron scanlines, and ACES Auto-HDR tone-mapping (Display-P3 when supported) outside the game canvas. Visit Setup &amp; Runtimes to pre-cache cores for offline play or store BIOS files in IndexedDB.</p>
+      <p>RetroTitles streams and executes NES, SNES, GB/GBC, GBA, N64, DS, Genesis/CD/32X/Saturn, PlayStation, PSP, 3DO, Jaguar, Atari, Arcade/FBNeo/MAME, Amiga, C64, DOSBox Pure, Flash (.swf via Ruffle), Python (.py via Pyodide), RPG Maker MV/MZ, Live2D (Cubism 2.1 / 3 / 4 / 5), Godot Web, Unity WebGL, and HTML5 builds directly inside your browser.</p>
+      <p>Games run natively on the browser's hardware canvas with zero extra compositor overhead. Visit Setup &amp; Runtimes to pre-cache cores for offline play or store BIOS files in IndexedDB.</p>
      </div>
     </details>
    </section>
@@ -293,7 +283,7 @@
        <span class="hub-play-empty-icon" aria-hidden="true"><svg data-lucide="gamepad-2" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
        <h2>No active session</h2>
       </div>
-      <p>Pick any title from your Library or drop a file anywhere to launch it on the WebGL2 Upscaler stage.</p>
+      <p>Pick any title from your Library or drop a file anywhere to launch it directly on the Play Stage.</p>
       <div class="hub-play-empty-actions">
        <button id="play-empty-browse" class="lp-primary" type="button"><svg data-lucide="layout-grid" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Open Library</span></button>
        <button id="play-empty-file" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Choose File</span></button>
@@ -328,142 +318,25 @@
        </div>
       </div>
       <div class="hub-stage-telemetry">
-       <span id="stage-telemetry-badge" class="hub-telemetry-readout">Standby</span>
+       <span id="stage-telemetry-badge" class="hub-telemetry-readout">Native</span>
        <span id="title-size" class="lp-size-tag"></span>
       </div>
      </div>
 
      <div class="lp-loaded-actions">
-      <button id="upscaler-drawer-toggle" class="lp-button hub-accent-btn" type="button" aria-expanded="false" aria-controls="upscaler-drawer"><svg data-lucide="sparkles" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Upscaler &amp; HDR</span></button>
-      <button id="game-settings-open" class="lp-button" type="button" aria-haspopup="dialog" aria-controls="game-settings-dialog"><svg data-lucide="settings-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Game settings</span></button>
+      <button id="quick-save-btn" class="lp-button hub-accent-btn" type="button" title="Save current emulator state to browser storage" hidden><svg data-lucide="save" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Quick Save</span></button>
+      <button id="pause-resume-btn" class="lp-button" type="button" aria-pressed="false" title="Pause or resume emulation" hidden><svg data-lucide="pause" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="pause-resume-label">Pause</span></button>
+      <button id="quick-mute-btn" class="lp-button" type="button" aria-pressed="false" title="Mute or unmute game audio"><svg data-lucide="volume-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="quick-mute-label">Mute</span></button>
+      <button id="screenshot-btn" class="lp-button" type="button" title="Capture PNG screenshot of the game"><svg data-lucide="camera" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Screenshot</span></button>
+      <button id="game-settings-open" class="lp-button" type="button" aria-haspopup="dialog" aria-controls="game-settings-dialog"><svg data-lucide="settings-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Settings</span></button>
       <button id="play-touch-toggle" class="lp-button" type="button" aria-pressed="false" aria-label="Toggle touch controls" hidden>Touch controls</button>
-      <button id="popout-game" class="lp-button" type="button" aria-pressed="false" title="Toggle Borderless Theater Mode"><svg data-lucide="monitor" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="theater-label">Theater</span></button>
       <button id="run" class="lp-button" type="button"><svg data-lucide="refresh-cw" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Restart</span></button>
       <button id="fs" class="lp-button" type="button" aria-pressed="false"><svg data-lucide="maximize-2" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="fs-label">Fullscreen</span></button>
       <button id="close-game" class="lp-button lp-danger-ghost" type="button"><svg data-lucide="power" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Close</span></button>
      </div>
 
-     <!-- Live WebGL2 Upscaler & Auto-HDR Drawer -->
-     <section id="upscaler-drawer" class="hub-upscaler-drawer" aria-label="WebGL2 Upscaler and HDR controls" hidden>
-      <div class="hub-upscaler-presets">
-       <span class="hub-upscaler-label">Visual Preset</span>
-       <div class="hub-preset-group" role="group" aria-label="Upscaler presets">
-        <button type="button" class="lp-filter-chip" data-upscale-preset="arcade-hdr">Arcade Crisp + HDR</button>
-        <button type="button" class="lp-filter-chip" data-upscale-preset="pixel-smooth">Pixel Edge-XBR</button>
-        <button type="button" class="lp-filter-chip" data-upscale-preset="crt-trinitron">CRT Trinitron</button>
-        <button type="button" class="lp-filter-chip" data-upscale-preset="pixel-raw">Pixel Raw (Integer)</button>
-        <button type="button" class="lp-filter-chip" data-upscale-preset="default-graphics">Default Graphics (No Upscale)</button>
-        <button type="button" class="lp-filter-chip" data-upscale-preset="native">Native Bypass</button>
-       </div>
-       <div class="hub-upscaler-sysbar">
-        <span id="up-system-profile" class="hub-mono hub-dim">Global preset</span>
-        <button id="up-system-reset" type="button" class="lp-filter-chip" hidden>Reset system</button>
-       </div>
-      </div>
-
-      <div class="hub-upscaler-grid">
-       <label class="hub-ctrl-field">
-        <span>Compositor Mode</span>
-        <select id="up-pipeline">
-         <option value="webgl2">WebGL2 Host GPU Pipeline</option>
-         <option value="svg-fallback">Host SVG/CSS HDR Filter</option>
-         <option value="native">Native Renderer (Bypass)</option>
-        </select>
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Upscaling Filter</span>
-        <select id="up-shader">
-         <option value="cas">CAS Adaptive Sharpen</option>
-         <option value="xbr">Edge-XBR Pixel Smooth</option>
-         <option value="bicubic">Catmull-Rom Bicubic</option>
-         <option value="crt">CRT Aperture + Scanlines</option>
-         <option value="nearest">Nearest Neighbor</option>
-         <option value="none">None — Default Graphics</option>
-        </select>
-       </label>
-       <label class="hub-ctrl-field">
-        <span>HDR Tone Mapping</span>
-        <select id="up-hdr-mode">
-         <option value="auto-hdr">Auto-HDR (ACES + Bloom)</option>
-         <option value="hdr-vivid">HDR Vivid (High Peak)</option>
-         <option value="cinema-p3">Cinema Wide-Gamut P3</option>
-         <option value="off">Standard SDR</option>
-        </select>
-       </label>
-       <label class="hub-ctrl-field">
-        <span>HDR Peak &amp; Glow <strong id="up-hdr-peak-val" class="hub-mono">65%</strong></span>
-        <input id="up-hdr-peak" type="range" min="0" max="100" step="1" value="65">
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Sharpness <strong id="up-sharpness-val" class="hub-mono">68%</strong></span>
-        <input id="up-sharpness" type="range" min="0" max="100" step="1" value="68">
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Wide-Gamut Vibrance <strong id="up-vibrance-val" class="hub-mono">24%</strong></span>
-        <input id="up-vibrance" type="range" min="0" max="100" step="1" value="24">
-       </label>
-       <label class="hub-ctrl-field">
-        <span>CRT Scanlines <strong id="up-scanlines-val" class="hub-mono">0%</strong></span>
-        <input id="up-scanlines" type="range" min="0" max="100" step="1" value="0">
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Contrast <strong id="up-contrast-val" class="hub-mono">106%</strong></span>
-        <input id="up-contrast" type="range" min="75" max="135" step="1" value="106">
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Performance HUD</span>
-        <select id="up-perf-hud">
-         <option value="compact">Compact (FPS · ms · Hz)</option>
-         <option value="detailed">Detailed (+ 1% Low · Drops · Pass)</option>
-         <option value="off">Hidden</option>
-        </select>
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Upscaler Resolution Cap</span>
-        <select id="up-dpr-cap">
-         <option value="native">Native DPR (Auto)</option>
-         <option value="1x">1x DPR Cap (Mobile Perf)</option>
-        </select>
-       </label>
-       <label class="hub-ctrl-field">
-        <span>Smoothing Strength <strong id="up-smooth-strength-val" class="hub-mono">65%</strong></span>
-        <input id="up-smooth-strength" type="range" min="0" max="100" step="5" value="65">
-       </label>
-       <label class="lp-setting-toggle" for="up-fps-boost">
-        <span>120 Hz frame smoothing (FPS boost)</span>
-        <input id="up-fps-boost" type="checkbox">
-       </label>
-       <label class="lp-setting-toggle" for="up-auto-system-presets">
-        <span>Remember &amp; apply preset per system</span>
-        <input id="up-auto-system-presets" type="checkbox" checked>
-       </label>
-       <p class="hub-upscaler-note">Motion-weighted temporal blending smooths 30/60 FPS titles on 90/120 Hz displays without generating fake frames; 1x DPR reduces mobile GPU fill-rate load.</p>
-      </div>
-     </section>
-
      <div id="player" class="lp-player">
-      <canvas id="upscaler-canvas" class="lp-upscaler-canvas" hidden aria-hidden="true"></canvas>
       <iframe id="fr" title="Local title player" allow="autoplay; fullscreen; gamepad"></iframe>
-      <div id="perf-hud" class="lp-perf-hud" data-mode="compact" aria-live="off" hidden>
-       <div class="lp-perf-pill">
-        <span class="lp-perf-dot" aria-hidden="true"></span>
-        <span class="lp-perf-fps"><strong id="perf-hud-fps">--</strong> <small>FPS</small></span>
-        <span class="lp-perf-sep" aria-hidden="true"></span>
-        <span class="lp-perf-ft"><strong id="perf-hud-ft">--.-</strong> <small>ms</small></span>
-        <span id="perf-hud-game-sep" class="lp-perf-sep" aria-hidden="true" hidden></span>
-        <span id="perf-hud-game-wrap" class="lp-perf-game" hidden><small>GAME</small> <strong id="perf-hud-game">--</strong></span>
-        <span class="lp-perf-sep" aria-hidden="true"></span>
-        <span id="perf-hud-hz" class="lp-perf-hz">60Hz</span>
-        <span id="perf-hud-detail" class="lp-perf-detail" hidden>
-         <span class="lp-perf-sep" aria-hidden="true"></span>
-         <span class="lp-perf-stat"><small>1% LOW</small> <strong id="perf-hud-low1">--</strong></span>
-         <span class="lp-perf-sep" aria-hidden="true"></span>
-         <span class="lp-perf-stat"><small>DROPS</small> <strong id="perf-hud-drops">0</strong></span>
-         <span class="lp-perf-sep" aria-hidden="true"></span>
-         <span class="lp-perf-stat"><small>PASS</small> <strong id="perf-hud-pass">--</strong></span>
-        </span>
-       </div>
-      </div>
       <button id="fs-exit" class="lp-fullscreen-exit" type="button" aria-label="Exit fullscreen" title="Exit fullscreen"><svg data-lucide="minimize-2" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
      </div>
 
@@ -763,7 +636,7 @@
   </main>
 
   <footer class="lp-bottom">
-   <span>RetroTitles GameHub <span aria-hidden="true">·</span> Local Hardware Compositor</span>
+   <span>RetroTitles GameHub <span aria-hidden="true">·</span> Native Local Runner</span>
    <span class="lp-bottom-right"><svg data-lucide="shield-check" viewBox="0 0 24 24" aria-hidden="true"></svg>Your files stay on this device</span>
   </footer>
  </div>
@@ -774,12 +647,12 @@
  <form method="dialog" class="lp-settings-sheet">
   <header class="lp-settings-heading"><div><p class="lp-aside-label">Preferences</p><h1 id="settings-title">Settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close settings">×</button></header>
   <div class="lp-settings-content">
-   <section class="lp-settings-group" aria-labelledby="general-settings-title"><h2 id="general-settings-title">General</h2><p>Files, BIOS firmware, upscaling profiles, and save states remain strictly local inside your browser.</p></section>
-   <section class="lp-settings-group" aria-labelledby="player-filter-settings-title"><h2 id="player-filter-settings-title">Legacy Iframe Filter</h2><label class="lp-setting-row" for="player-visual-filter"><span>Color filter</span><select id="player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label><p>Optional CSS filter stacked with the WebGL2 Auto-HDR pipeline.</p></section>
+   <section class="lp-settings-group" aria-labelledby="general-settings-title"><h2 id="general-settings-title">General</h2><p>Files, BIOS firmware, display settings, and save states remain strictly local inside your browser.</p></section>
+   <section class="lp-settings-group" aria-labelledby="player-filter-settings-title"><h2 id="player-filter-settings-title">Color Filter</h2><label class="lp-setting-row" for="player-visual-filter"><span>Color filter</span><select id="player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label><p>Optional lightweight CSS color filter applied to the active player.</p></section>
    <section class="lp-settings-group" aria-labelledby="emulation-settings-title"><h2 id="emulation-settings-title">Emulation &amp; Runtimes</h2><label class="lp-system-choice lp-setting-row" for="core-select"><span>Default system</span><select id="core-select" aria-label="Choose emulator system"><option value="">Auto detect</option><option value="nes">Nintendo Entertainment System</option><option value="snes">Super Nintendo</option><option value="gb">Game Boy / Game Boy Color</option><option value="gba">Game Boy Advance</option><option value="n64">Nintendo 64</option><option value="nds">Nintendo DS</option><option value="segaMD">Sega Mega Drive / Genesis</option><option value="segaMS">Sega Master System</option><option value="segaGG">Sega Game Gear</option><option value="segaCD">Sega CD</option><option value="sega32x">Sega 32X</option><option value="atari5200">Atari 5200</option><option value="atari2600">Atari 2600</option><option value="atari7800">Atari 7800</option><option value="vb">Virtual Boy</option><option value="coleco">ColecoVision</option><option value="lynx">Atari Lynx</option><option value="ngp">Neo Geo Pocket</option><option value="pce">PC Engine / TurboGrafx-16</option><option value="ws">WonderSwan</option><option value="jaguar">Atari Jaguar</option><option value="psx">PlayStation</option><option value="psp">PlayStation Portable</option><option value="segaSaturn">Sega Saturn</option><option value="3do">3DO</option><option value="arcade">Arcade</option><option value="mame">MAME</option><option value="amiga">Amiga</option><option value="c64">Commodore 64</option><option value="c128">Commodore 128</option><option value="pet">Commodore PET</option><option value="plus4">Commodore Plus/4</option><option value="vic20">Commodore VIC-20</option><option value="dos">DOS</option><option value="81">ZX81</option><option value="fuse">ZX Spectrum</option><option value="cap32">Amstrad CPC</option><option value="crocods">Amstrad CPC (CrocoDS)</option><option value="same_cdi">CD-i</option></select></label><label class="lp-setting-toggle" for="local-runtime"><span>Use local runtimes when available</span><input id="local-runtime" type="checkbox"></label><p id="runtime-note" class="lp-runtime-note" hidden>Local mode reads dependencies directly from runtime/. Check Setup &amp; Runtimes to verify or pre-cache cores.</p></section>
    <section class="lp-settings-group" aria-labelledby="controls-settings-title"><h2 id="controls-settings-title">Controls</h2><p>Remap keyboard keys, test gamepads live, and customize touch controls in the <button id="settings-controls-link" class="lp-inline-link" type="button">Controls Studio</button>.</p></section>
    <section class="lp-settings-group" aria-labelledby="bios-settings-title"><h2 id="bios-settings-title">Quick BIOS Upload</h2><p>BIOS files uploaded here are stored persistently in IndexedDB.</p><label class="lp-setting-row" for="bios-system"><span>System</span><select id="bios-system"><option value="psx">PlayStation</option><option value="segaCD">Sega CD</option><option value="segaSaturn">Sega Saturn</option><option value="3do">3DO</option></select></label><label class="lp-setting-row" for="bios-file"><span>Choose BIOS file</span><input id="bios-file" type="file"></label><p id="bios-status" class="lp-runtime-note" role="status">Saved BIOS files stay available across reloads.</p></section>
-   <section class="lp-settings-group" aria-labelledby="display-settings-title"><h2 id="display-settings-title">Display / Upscaling</h2><label class="lp-setting-row" for="renderer-setting"><span>Core Renderer</span><select id="renderer-setting"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label><label class="lp-setting-row" for="emulator-shader"><span>Core Default Shader</span><select id="emulator-shader" aria-label="Choose emulator graphics shader"><option value="disabled">Default</option></select></label><label class="lp-setting-row lp-custom-shader-row" for="custom-shader"><span>Custom shader key</span><input id="custom-shader" type="text" placeholder="Enter a runtime shader key"></label><div id="system-shader-overrides" class="lp-system-overrides"></div><label class="lp-setting-row" for="upscale-filter"><span>Upscaling filter</span><select id="upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label><label class="lp-setting-row" for="display-scale"><span>Display size</span><select id="display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label><label class="lp-setting-row" for="aspect-ratio"><span>Aspect ratio</span><select id="aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label><label class="lp-setting-toggle" for="integer-scaling"><span>Integer scaling</span><input id="integer-scaling" type="checkbox"></label><label class="lp-setting-toggle" for="vsync-setting"><span>VSync</span><input id="vsync-setting" type="checkbox" checked></label><label class="lp-setting-toggle" for="performance-overlay"><span>Core FPS overlay</span><input id="performance-overlay" type="checkbox"></label><label class="lp-setting-toggle" for="pause-on-hidden"><span>Pause when window is hidden</span><input id="pause-on-hidden" type="checkbox"></label><label class="lp-setting-toggle" for="mute-on-hidden"><span>Mute when window is hidden</span><input id="mute-on-hidden" type="checkbox"></label></section>
+   <section class="lp-settings-group" aria-labelledby="display-settings-title"><h2 id="display-settings-title">Display &amp; Scaling</h2><label class="lp-setting-row" for="renderer-setting"><span>Core Renderer</span><select id="renderer-setting"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label><label class="lp-setting-row" for="emulator-shader"><span>Core Default Shader</span><select id="emulator-shader" aria-label="Choose emulator graphics shader"><option value="disabled">Default</option></select></label><label class="lp-setting-row lp-custom-shader-row" for="custom-shader"><span>Custom shader key</span><input id="custom-shader" type="text" placeholder="Enter a runtime shader key"></label><div id="system-shader-overrides" class="lp-system-overrides"></div><label class="lp-setting-row" for="upscale-filter"><span>Canvas scaling filter</span><select id="upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label><label class="lp-setting-row" for="display-scale"><span>Display size</span><select id="display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label><label class="lp-setting-row" for="aspect-ratio"><span>Aspect ratio</span><select id="aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label><label class="lp-setting-toggle" for="integer-scaling"><span>Integer scaling</span><input id="integer-scaling" type="checkbox"></label><label class="lp-setting-toggle" for="vsync-setting"><span>VSync</span><input id="vsync-setting" type="checkbox" checked></label><label class="lp-setting-toggle" for="performance-overlay"><span>Core FPS overlay</span><input id="performance-overlay" type="checkbox"></label><label class="lp-setting-toggle" for="pause-on-hidden"><span>Pause when window is hidden</span><input id="pause-on-hidden" type="checkbox"></label><label class="lp-setting-toggle" for="mute-on-hidden"><span>Mute when window is hidden</span><input id="mute-on-hidden" type="checkbox"></label></section>
    <section class="lp-settings-group" aria-labelledby="storage-settings-title"><h2 id="storage-settings-title">Storage</h2><p>Manage indexed files in the Files tab. Save states stay with each active game in Play Stage.</p><button id="settings-files-link" class="lp-inline-link" type="button">Open Files</button></section>
    <section class="lp-settings-group" aria-labelledby="backup-title"><h2 id="backup-title">Portable backup</h2><p>Export favorites, collections, covers, settings, control mappings, and save states to a ZIP archive.</p><label class="lp-setting-toggle" for="backup-include-saves"><span>Include browser save states</span><input id="backup-include-saves" type="checkbox" checked></label><label class="lp-setting-toggle" for="backup-include-files"><span>Include locally copied library files</span><input id="backup-include-files" type="checkbox"></label><div class="lp-backup-actions"><button id="backup-export" class="lp-button" type="button"><svg data-lucide="archive" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Download backup</span></button><button id="backup-restore" class="lp-button" type="button"><svg data-lucide="upload" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Restore backup</span></button><input id="backup-import-file" class="lp-hidden-input" type="file" aria-label="Choose a RetroTitles backup"></div><label class="lp-setting-toggle" for="backup-replace-saves"><span>Replace matching save states on restore</span><input id="backup-replace-saves" type="checkbox"></label><p id="backup-status" class="lp-runtime-note" role="status" aria-live="polite">Backups are created locally and never uploaded.</p></section>
    <section class="lp-settings-group lp-danger-zone" aria-labelledby="danger-zone-title"><h2 id="danger-zone-title">Danger Zone</h2><p>Clears cached runtime assets and unregisters the streaming service worker.</p><button id="runtime-cache-clear" class="lp-button lp-danger-button" type="button">Clear runtime cache</button></section>
@@ -795,14 +668,13 @@
   <div class="lp-settings-content">
    <p id="game-settings-status" class="lp-runtime-note" role="status">Settings apply to the active title when supported.</p>
    <section class="lp-settings-group" aria-labelledby="game-display-title">
-    <h2 id="game-display-title">Display / Scaling</h2>
-    <label class="lp-setting-row" for="game-player-visual-filter"><span>Legacy iframe filter</span><select id="game-player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label>
+    <h2 id="game-display-title">Display &amp; Scaling</h2>
+    <label class="lp-setting-row" for="game-player-visual-filter"><span>Color filter</span><select id="game-player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label>
     <label class="lp-setting-row" for="game-shader"><span>Core shader</span><select id="game-shader"><option value="default">Use saved default</option></select></label>
     <label class="lp-setting-row" for="game-custom-shader"><span>Custom shader key</span><input id="game-custom-shader" type="text" placeholder="Enter a runtime shader key"></label>
     <label class="lp-setting-row" for="game-renderer"><span>Core renderer</span><select id="game-renderer"><option value="auto">Auto</option><option value="webgl2">WebGL2</option></select></label>
     <label class="lp-setting-toggle" for="game-vsync"><span>VSync</span><input id="game-vsync" type="checkbox"></label>
     <label class="lp-setting-toggle" for="game-fps"><span>Core FPS overlay</span><input id="game-fps" type="checkbox"></label>
-    <label class="lp-setting-row" for="game-perf-hud"><span>Performance HUD</span><select id="game-perf-hud"><option value="compact">Compact (FPS · ms · Hz)</option><option value="detailed">Detailed (+ 1% Low · Drops · Pass)</option><option value="off">Hidden</option></select></label>
     <label class="lp-setting-row" for="game-upscale-filter"><span>Canvas scaling filter</span><select id="game-upscale-filter"><option value="auto">Auto (smooth)</option><option value="nearest">Nearest neighbor</option></select></label>
     <label class="lp-setting-row" for="game-display-scale"><span>Display size</span><select id="game-display-scale"><option value="fit">Fit to window</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option><option value="integer">Integer scaling</option></select></label>
     <label class="lp-setting-row" for="game-aspect-ratio"><span>Aspect ratio</span><select id="game-aspect-ratio"><option value="auto">Auto</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="stretch">Stretch</option></select></label>

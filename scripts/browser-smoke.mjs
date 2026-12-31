@@ -84,7 +84,7 @@ async function runProfile(browserType, label, contextOptions) {
     await page.click('#tab-setup');
     await page.waitForSelector('#setup-env-grid .hub-env-card');
 
-    // Launch a lightweight HTML5 test title to verify Play Stage, Perf HUD, and Upscaler drawer
+    // Launch a lightweight HTML5 test title to verify Play Stage and replacement quick tools
     await page.click('#tab-library');
     await page.setInputFiles('#f', {
       name: 'smoke-test.html',
@@ -98,10 +98,8 @@ async function runProfile(browserType, label, contextOptions) {
       const status = await page.locator('#msg').innerText();
       throw new Error(`${label}: title did not open. Status: ${status}. Browser errors: ${errors.join('; ') || 'none'}`, { cause: error });
     }
-    await page.click('#upscaler-drawer-toggle');
-    await page.waitForSelector('#upscaler-drawer', { state: 'visible' });
-    await page.selectOption('#up-perf-hud', 'detailed');
-    assert.equal(await page.locator('#perf-hud').getAttribute('data-mode'), 'detailed');
+    await page.waitForSelector('#screenshot-btn', { state: 'visible' });
+    await page.waitForSelector('#quick-mute-btn', { state: 'visible' });
 
     // Toggle Play Stage touch button
     await page.click('#play-touch-toggle');

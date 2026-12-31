@@ -82,5 +82,5 @@
   setStatus('error','Offline setup failed','Could not cache the app shell: '+error.message);
   window.__retrotitlesLog?.('error','Could not register offline app support: '+error.message,'offline');
  });
- updateStorageStatus();
+ setTimeout(updateStorageStatus,1500);
 })();
