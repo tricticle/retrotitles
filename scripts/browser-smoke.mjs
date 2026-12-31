@@ -99,7 +99,8 @@ async function runProfile(browserType, label, contextOptions) {
       throw new Error(`${label}: title did not open. Status: ${status}. Browser errors: ${errors.join('; ') || 'none'}`, { cause: error });
     }
     await page.waitForSelector('#screenshot-btn', { state: 'visible' });
-    await page.waitForSelector('#quick-mute-btn', { state: 'visible' });
+    assert.equal(await page.locator('#quick-mute-btn').count(), 0, `${label}: #quick-mute-btn should be removed`);
+    await page.click('#screenshot-btn');
 
     // Toggle Play Stage touch button
     await page.click('#play-touch-toggle');
