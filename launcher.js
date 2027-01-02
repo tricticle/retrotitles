@@ -142,6 +142,7 @@ function setPlayLoading(active, { title = '', meta = '', status = '', progress =
     updatePlayLoadingProgress(status || 'Reading local file & initializing runtime…', progress);
     activateTab('play');
     if (!wasActive) {
+      window.__retrotitlesFeedback?.play?.('launch');
       requestAnimationFrame(() => window.__retrotitlesSparkle?.($('play-loading')?.querySelector('.rt-launch-orb') || $('play-loading'), 12));
     }
   }
@@ -698,20 +699,37 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     };
     let failed = false, frames = 0;
     const report = reason => { if (failed) return; failed = true; parent.postMessage({ type: 'rt-emulator-failed', reason: String(reason || 'Emulator could not start.'), core: window.EJS_core, runId }, '*'); };
-    const origGetContext = HTMLCanvasElement.prototype.getContext;
-    if (typeof origGetContext === 'function' && !origGetContext.__rtWrapped) {
-      const wrappedGetContext = function (type, attrs) {
-        if ((type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') && window.__rtCaptureEnabled !== false) {
-          attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
-        }
-        return origGetContext.call(this, type, attrs);
-      };
-      wrappedGetContext.__rtWrapped = true;
-      HTMLCanvasElement.prototype.getContext = wrappedGetContext;
-    }
+    // Avoid forcing preserveDrawingBuffer: true per frame (saves GPU copy overhead on iOS/mobile).
+    // Screenshots can request a one-shot on-demand readback via window.__rtRequestFrameCapture.
+    window.__rtPendingCapture = null;
+    window.addEventListener('message', event => {
+      if (event.data?.type === 'rt-capture-frame' && event.source === parent) {
+        const canvases = Array.from(document.querySelectorAll('canvas'));
+        const target = canvases.sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
+        if (!target) { parent.postMessage({ type: 'rt-capture-result', dataUrl: null, requestId: event.data.requestId }, '*'); return; }
+        window.__rtPendingCapture = { target, requestId: event.data.requestId, done: false };
+        setTimeout(() => {
+          if (window.__rtPendingCapture && !window.__rtPendingCapture.done) {
+            window.__rtPendingCapture.done = true;
+            try { parent.postMessage({ type: 'rt-capture-result', dataUrl: target.toDataURL('image/png'), requestId: event.data.requestId }, '*'); }
+            catch (e) { parent.postMessage({ type: 'rt-capture-result', dataUrl: null, requestId: event.data.requestId }, '*'); }
+            window.__rtPendingCapture = null;
+          }
+        }, 120);
+      }
+    });
     const frame = ctx => {
       frames++;
-      if (ctx && ctx.canvas) ctx.canvas.__rtFrameSeq = (ctx.canvas.__rtFrameSeq || 0) + 1;
+      if (ctx && ctx.canvas) {
+        ctx.canvas.__rtFrameSeq = (ctx.canvas.__rtFrameSeq || 0) + 1;
+        const cap = window.__rtPendingCapture;
+        if (cap && !cap.done && cap.target === ctx.canvas) {
+          cap.done = true;
+          try { parent.postMessage({ type: 'rt-capture-result', dataUrl: ctx.canvas.toDataURL('image/png'), requestId: cap.requestId }, '*'); }
+          catch (e) { parent.postMessage({ type: 'rt-capture-result', dataUrl: null, requestId: cap.requestId }, '*'); }
+          window.__rtPendingCapture = null;
+        }
+      }
       if (frames === 1) parent.postMessage({ type: 'rt-emulator-frame', runId }, '*');
     };
     const watch = (prototype, names) => {
@@ -1275,10 +1293,35 @@ async function inlineLive2dForStandaloneHtml(rawHtml) {
   return out;
 }
 
+let unrarLoaderPromise, unrarWasmPromise;
+async function ensureUnrarLoader() {
+  if (!window.__createRar) {
+    if (!unrarLoaderPromise) unrarLoaderPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      const timer = setTimeout(() => { unrarLoaderPromise = null; script.remove(); reject(new Error('RAR support did not load within 20 seconds.')); }, 20000);
+      script.src = 'runtime/unrar/unrar-loader.js';
+      script.onload = () => { clearTimeout(timer); if (window.__createRar) resolve(); else { unrarLoaderPromise = null; reject(new Error('RAR decoder loaded without API.')); } };
+      script.onerror = () => { clearTimeout(timer); unrarLoaderPromise = null; reject(new Error('Could not load RAR decoder.')); };
+      document.head.appendChild(script);
+    });
+    await unrarLoaderPromise;
+  }
+  if (!unrarWasmPromise) {
+    const wasmUrl = window.__RARW_URL || 'runtime/unrar/unrar.wasm';
+    unrarWasmPromise = fetch(wasmUrl).then(res => {
+      if (!res.ok) throw new Error('Could not fetch RAR WebAssembly decoder (' + res.status + ').');
+      return res.arrayBuffer();
+    }).catch(err => { unrarWasmPromise = null; throw err; });
+  }
+  return new Uint8Array(await unrarWasmPromise);
+}
+
 async function extractRarEntries(buf, loadId) {
   let ex; const entries = [];
   try {
-    ex = await window.__createRar({ data: new Uint8Array(buf), wasmBinary: Uint8Array.from(atob(window.__RARW), c => c.charCodeAt(0)) });
+    const wasmBinary = await ensureUnrarLoader();
+    if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
+    ex = await window.__createRar({ data: new Uint8Array(buf), wasmBinary });
     const extracted = ex.extract().files;
     for (let i = 0; i < extracted.length; i++) {
       if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
@@ -1826,11 +1869,27 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
     return false;
   }
 
+  var padPollRaf = 0;
+  function hasPhysicalGamepad() {
+    if (!origGetGamepads) return false;
+    try {
+      return Array.from(origGetGamepads() || []).some(function (g) {
+        return Boolean(g) && g.connected !== false && !(g.id && g.id.indexOf('RetroTitles Virtual Joystick') >= 0);
+      });
+    } catch (e) { return false; }
+  }
+  function schedulePadPoll() {
+    if (padPollRaf) return;
+    padPollRaf = requestAnimationFrame(pollPhysicalGamepad);
+  }
   function pollPhysicalGamepad() {
+    padPollRaf = 0;
+    var activePadCount = 0;
     if (prefs.bridgePhysicalInput && !prefs.touchOnlyMode && origGetGamepads) {
       var pads = Array.from(origGetGamepads() || []).filter(function (g) {
         return Boolean(g) && g.connected !== false && !(g.id && g.id.indexOf('RetroTitles Virtual Joystick') >= 0);
       });
+      activePadCount = pads.length;
       var p = pads[0];
       var nextPadActions = new Set();
       if (p) {
@@ -1874,9 +1933,16 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       prevPadActions.clear();
       physStickActive = false;
     }
-    requestAnimationFrame(pollPhysicalGamepad);
+    if (activePadCount > 0 || prevPadActions.size > 0) schedulePadPoll();
   }
-  requestAnimationFrame(pollPhysicalGamepad);
+  window.addEventListener('gamepadconnected', schedulePadPoll);
+  window.addEventListener('gamepaddisconnected', function () {
+    if (!hasPhysicalGamepad() && prevPadActions.size === 0 && padPollRaf) {
+      cancelAnimationFrame(padPollRaf);
+      padPollRaf = 0;
+    }
+  });
+  if (hasPhysicalGamepad()) schedulePadPoll();
 
   function save() {
     var savedMaps = {};
@@ -2342,24 +2408,40 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
 
 const PLAYER_LOG_FN = function (captureDefault) {
   window.__rtCaptureEnabled = Boolean(captureDefault);
-  const origGetContext = HTMLCanvasElement.prototype.getContext;
-  if (typeof origGetContext === 'function' && !origGetContext.__rtWrapped) {
-    const wrappedGetContext = function (type, attrs) {
-      if ((type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') && window.__rtCaptureEnabled !== false) {
-        attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
-      }
-      return origGetContext.call(this, type, attrs);
-    };
-    wrappedGetContext.__rtWrapped = true;
-    HTMLCanvasElement.prototype.getContext = wrappedGetContext;
-  }
+  // Normal WebGL buffering (no forced preserveDrawingBuffer: true) for smooth mobile/iOS frame pacing.
+  window.__rtPendingCapture = null;
+  window.addEventListener('message', event => {
+    if (event.data?.type === 'rt-capture-frame' && event.source === parent) {
+      const canvases = Array.from(document.querySelectorAll('canvas'));
+      const target = canvases.sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
+      if (!target) { parent.postMessage({ type: 'rt-capture-result', dataUrl: null, requestId: event.data.requestId }, '*'); return; }
+      window.__rtPendingCapture = { target, requestId: event.data.requestId, done: false };
+      setTimeout(() => {
+        if (window.__rtPendingCapture && !window.__rtPendingCapture.done) {
+          window.__rtPendingCapture.done = true;
+          try { parent.postMessage({ type: 'rt-capture-result', dataUrl: target.toDataURL('image/png'), requestId: event.data.requestId }, '*'); }
+          catch (e) { parent.postMessage({ type: 'rt-capture-result', dataUrl: null, requestId: event.data.requestId }, '*'); }
+          window.__rtPendingCapture = null;
+        }
+      }, 120);
+    }
+  });
   const hookDraw = (proto, methods) => {
     if (!proto) return;
     methods.forEach(name => {
       const orig = proto[name];
       if (typeof orig === 'function' && !orig.__rtSeqWrapped) {
         const wrapped = function () {
-          if (this.canvas) this.canvas.__rtFrameSeq = (this.canvas.__rtFrameSeq || 0) + 1;
+          if (this.canvas) {
+            this.canvas.__rtFrameSeq = (this.canvas.__rtFrameSeq || 0) + 1;
+            const cap = window.__rtPendingCapture;
+            if (cap && !cap.done && cap.target === this.canvas) {
+              cap.done = true;
+              try { parent.postMessage({ type: 'rt-capture-result', dataUrl: this.canvas.toDataURL('image/png'), requestId: cap.requestId }, '*'); }
+              catch (e) { parent.postMessage({ type: 'rt-capture-result', dataUrl: null, requestId: cap.requestId }, '*'); }
+              window.__rtPendingCapture = null;
+            }
+          }
           return orig.apply(this, arguments);
         };
         wrapped.__rtSeqWrapped = true;
@@ -3145,6 +3227,7 @@ function createGameObjectURL(blob) { const url = URL.createObjectURL(blob); game
 function cleanupGame() {
   window.__retrotitlesUpscaler?.detach?.();
   window.__retrotitlesUpscaler?.setActiveSystem?.('');
+  window.__retrotitlesScheduler?.clear?.();
   if (activeRom) {
     try { $('fr').contentWindow?.__rtCleanup?.(); } catch (error) {}
   }
@@ -4343,8 +4426,23 @@ if ('serviceWorker' in navigator) {
   };
 }
 
+let zipLoaderPromise;
+async function ensureZipLoader() {
+  if (window.__zip) return;
+  if (!zipLoaderPromise) zipLoaderPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const timer = setTimeout(() => { zipLoaderPromise = null; script.remove(); reject(new Error('ZIP reader did not load within 20 seconds.')); }, 20000);
+    script.src = 'runtime/zip/zip-loader.js';
+    script.onload = () => { clearTimeout(timer); if (window.__zip) resolve(); else { zipLoaderPromise = null; reject(new Error('ZIP reader loaded without API.')); } };
+    script.onerror = () => { clearTimeout(timer); zipLoaderPromise = null; reject(new Error('Could not load ZIP reader.')); };
+    document.head.appendChild(script);
+  });
+  await zipLoaderPromise;
+}
+
 async function zipEntries(file) {
   msg('Inspecting ZIP directory…', true);
+  await ensureZipLoader();
   const zr = new window.__zip.ZipReader(new window.__zip.BlobReader(file));
   return (await zr.getEntries()).filter(e => !e.directory).map(e => ({ name: e.filename, get: () => e.getData(new window.__zip.BlobWriter()) }));
 }
@@ -4420,12 +4518,28 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
       syncDataCandidates.push([key.toLowerCase(), entry]);
     }
   });
-  syncDataCandidates.sort((a, b) => {
-    const aIsMap = /(?:^|\/)map\d+\.json$/i.test(a[0]);
-    const bIsMap = /(?:^|\/)map\d+\.json$/i.test(b[0]);
-    if (aIsMap !== bIsMap) return aIsMap ? 1 : -1;
-    return a[0].length - b[0].length;
-  });
+  if (syncDataCandidates.length > 40 && window.__retrotitlesWorker?.sortCandidatePaths) {
+    try {
+      const candidateLookup = new Map(syncDataCandidates);
+      const sortedKeys = await window.__retrotitlesWorker.sortCandidatePaths(Array.from(candidateLookup.keys()));
+      syncDataCandidates.length = 0;
+      for (const k of sortedKeys) syncDataCandidates.push([k, candidateLookup.get(k)]);
+    } catch (err) {
+      syncDataCandidates.sort((a, b) => {
+        const aIsMap = /(?:^|\/)map\d+\.json$/i.test(a[0]);
+        const bIsMap = /(?:^|\/)map\d+\.json$/i.test(b[0]);
+        if (aIsMap !== bIsMap) return aIsMap ? 1 : -1;
+        return a[0].length - b[0].length;
+      });
+    }
+  } else {
+    syncDataCandidates.sort((a, b) => {
+      const aIsMap = /(?:^|\/)map\d+\.json$/i.test(a[0]);
+      const bIsMap = /(?:^|\/)map\d+\.json$/i.test(b[0]);
+      if (aIsMap !== bIsMap) return aIsMap ? 1 : -1;
+      return a[0].length - b[0].length;
+    });
+  }
   for (let i = 0; i < syncDataCandidates.length && i < 2000 && syncBytesTotal < MAX_SYNC_TOTAL_BYTES; i += 16) {
     if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
     const slice = syncDataCandidates.slice(i, i + 16);
@@ -5863,6 +5977,7 @@ function playStageOpenFx() {
       const now = performance.now();
       if (now - lastBurstAt > 350) {
         lastBurstAt = now;
+        window.__retrotitlesFeedback?.play?.('import');
         triggerSparkleBurst(el, 12);
       }
       hideTimer = setTimeout(api.hide, 1900);

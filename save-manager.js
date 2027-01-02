@@ -41,6 +41,8 @@
     ['EmulatorJS-bios','bios'],
     ['EmulatorJS-core','core']
    ])await clearStoredDatabase(databaseName,storeName);
+   try{localStorage.removeItem('retrotitles-save-sizes')}catch(e){}
+   lastEstimateAt=0;
   };
   function saveByteLength(value){
    if(value instanceof ArrayBuffer)return value.byteLength;
@@ -52,22 +54,47 @@
    if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
    throw new Error('This browser save has an unsupported format. Download it from the emulator menu instead.');
   }
+  const SAVE_SIZES_KEY='retrotitles-save-sizes';
+  const STORAGE_ESTIMATE_TTL_MS=30000;
+  let lastEstimate=null,lastEstimateAt=0;
+  function readSaveSizes(){
+   try{const parsed=JSON.parse(localStorage.getItem(SAVE_SIZES_KEY)||'{}');return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{}}
+   catch(e){return{}}
+  }
+  function writeSaveSizes(sizes){
+   try{localStorage.setItem(SAVE_SIZES_KEY,JSON.stringify(sizes))}catch(e){}
+  }
+  async function getSaveByteSize(key){
+   const value=await getBrowserSave(key);
+   return value?saveByteLength(value):0;
+  }
   async function listBrowserSaves(){
    const db=await openSaveDb();
-   return new Promise((resolve,reject)=>{
-    const entries=[],transaction=db.transaction(SAVE_STORE,'readonly'),store=transaction.objectStore(SAVE_STORE),cursorRequest=store.openCursor();
-    cursorRequest.onsuccess=()=>{
-     const cursor=cursorRequest.result;
-     if(!cursor)return;
-     const key=cursor.key,value=cursor.value;
-     if(typeof key==='string'&&/\.state$/i.test(key))entries.push({key,size:saveByteLength(value)});
-     cursor.continue();
-    };
-    cursorRequest.onerror=()=>reject(cursorRequest.error||new Error('Could not list browser saves.'));
-    transaction.oncomplete=()=>resolve(entries.sort((a,b)=>a.key.localeCompare(b.key)));
+   const allKeys=await new Promise((resolve,reject)=>{
+    const transaction=db.transaction(SAVE_STORE,'readonly'),request=transaction.objectStore(SAVE_STORE).getAllKeys();
+    request.onsuccess=()=>resolve(Array.isArray(request.result)?request.result:[]);
+    request.onerror=()=>reject(request.error||new Error('Could not list browser saves.'));
     transaction.onerror=()=>reject(transaction.error||new Error('Could not read browser saves.'));
     transaction.onabort=()=>reject(transaction.error||new Error('Reading browser saves was interrupted.'));
    });
+   const stateKeys=allKeys.filter(key=>typeof key==='string'&&/\.state$/i.test(key)).sort((a,b)=>a.localeCompare(b));
+   const sizes=readSaveSizes();
+   let sizesDirty=false;
+   const entries=[];
+   for(const key of stateKeys){
+    let size=Number(sizes[key]);
+    if(!Number.isFinite(size)||size<=0){
+     size=await getSaveByteSize(key);
+     sizes[key]=size;
+     sizesDirty=true;
+    }
+    entries.push({key,size});
+   }
+   for(const cachedKey of Object.keys(sizes)){
+    if(!stateKeys.includes(cachedKey)){delete sizes[cachedKey];sizesDirty=true}
+   }
+   if(sizesDirty)writeSaveSizes(sizes);
+   return entries;
   }
   async function getBrowserSave(key){
    const db=await openSaveDb();
@@ -82,16 +109,21 @@
    });
   }
   async function putBrowserSave(key,value){
+   const bytes=new Uint8Array(value);
    const db=await openSaveDb();
    return new Promise((resolve,reject)=>{
     const transaction=db.transaction(SAVE_STORE,'readwrite'),store=transaction.objectStore(SAVE_STORE),indexRequest=store.get(SAVE_INDEX_KEY);
     indexRequest.onsuccess=()=>{
      const keys=Array.isArray(indexRequest.result)?indexRequest.result:[];
      if(!keys.includes(key))keys.push(key);
-     store.put(new Uint8Array(value),key);store.put(keys,SAVE_INDEX_KEY);
+     store.put(bytes,key);store.put(keys,SAVE_INDEX_KEY);
     };
     indexRequest.onerror=()=>transaction.abort();
-    transaction.oncomplete=resolve;
+    transaction.oncomplete=()=>{
+     const sizes=readSaveSizes();sizes[key]=bytes.byteLength;writeSaveSizes(sizes);
+     lastEstimateAt=0;
+     resolve();
+    };
     transaction.onerror=()=>reject(transaction.error||new Error('Could not store this browser save.'));
     transaction.onabort=()=>reject(transaction.error||new Error('Saving to browser storage was interrupted.'));
    });
@@ -105,7 +137,11 @@
      store.delete(key);store.put(keys,SAVE_INDEX_KEY);
     };
     indexRequest.onerror=()=>transaction.abort();
-    transaction.oncomplete=resolve;
+    transaction.oncomplete=()=>{
+     const sizes=readSaveSizes();if(key in sizes){delete sizes[key];writeSaveSizes(sizes)}
+     lastEstimateAt=0;
+     resolve();
+    };
     transaction.onerror=()=>reject(transaction.error||new Error('Could not delete this browser save.'));
     transaction.onabort=()=>reject(transaction.error||new Error('Deleting this browser save was interrupted.'));
    });
@@ -119,11 +155,18 @@
    if(expected&&title!==expected)return null;
    return{emulator,title,key:title+'.state'};
   }
+  async function getStorageEstimate(){
+   const now=Date.now();
+   if(lastEstimate&&now-lastEstimateAt<STORAGE_ESTIMATE_TTL_MS)return lastEstimate;
+   const estimate=await navigator.storage.estimate();
+   lastEstimate=estimate;lastEstimateAt=now;
+   return estimate;
+  }
   async function showStorageEstimate(){
    const output=$('save-storage-status');
    if(!navigator.storage?.estimate){output.textContent='Storage usage estimates are unavailable in this browser.';return}
    let estimate;
-   try{estimate=await navigator.storage.estimate()}
+   try{estimate=await getStorageEstimate()}
    catch(error){
     output.textContent='Storage usage estimate failed: '+error.message;
     window.__retrotitlesLog?.('warn','Could not estimate browser storage: '+error.message,'saves');
@@ -173,6 +216,7 @@
    const state=current.emulator.gameManager.getState();
    if(!await confirmSaveCapacity(state.byteLength))return;
    await putBrowserSave(current.key,state);await refreshSaveManager();
+   window.__retrotitlesFeedback?.play?.('save');
    msg('Saved '+current.title+' to this browser. Download a backup to protect it from browser storage cleanup.');
   }
   async function loadBrowserSave(key){

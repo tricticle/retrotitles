@@ -101,21 +101,46 @@
     transaction.onabort=()=>reject(transaction.error||new Error('Reading stored files was interrupted.'));
    });
   }
-  async function getSummaryRecords(){
+  let summaryIndexCache=null;
+  async function persistSummaryIndex(summaries){
+   summaryIndexCache=summaries;
+   try{await putMetadata(SUMMARY_KEY,summaries)}catch(e){}
+  }
+  async function patchSummaryIndex(mutator){
+   if(!Array.isArray(summaryIndexCache)){
+    try{const stored=await getMetadata(SUMMARY_KEY);if(Array.isArray(stored))summaryIndexCache=stored}catch(e){}
+   }
+   if(!Array.isArray(summaryIndexCache))return;
+   const next=mutator(summaryIndexCache.slice());
+   if(Array.isArray(next))await persistSummaryIndex(next);
+  }
+  async function getSummaryRecords({forceScan=false}={}){
+   if(!forceScan){
+    if(Array.isArray(summaryIndexCache))return summaryIndexCache;
+    try{
+     const cached=await getMetadata(SUMMARY_KEY);
+     if(Array.isArray(cached)){
+      summaryIndexCache=cached;
+      return cached;
+     }
+    }catch(e){}
+   }
    const db=await openDb();
-   return new Promise((resolve,reject)=>{
+   const summaries=await new Promise((resolve,reject)=>{
     const transaction=db.transaction(STORE,'readonly'),store=transaction.objectStore(STORE);
-    const summaries=[];
+    const items=[];
     const req=store.openCursor();
     req.onsuccess=()=>{
      const cursor=req.result;
-     if(cursor){summaries.push(toSummaryRecord(cursor.value));cursor.continue()}
+     if(cursor){items.push(toSummaryRecord(cursor.value));cursor.continue()}
     };
     req.onerror=()=>reject(req.error||new Error('Could not index stored files.'));
-    transaction.oncomplete=()=>resolve(summaries);
+    transaction.oncomplete=()=>resolve(items);
     transaction.onerror=()=>reject(transaction.error||new Error('Could not read stored file summaries.'));
     transaction.onabort=()=>reject(transaction.error||new Error('Reading stored file summaries was interrupted.'));
    });
+   await persistSummaryIndex(summaries);
+   return summaries;
   }
   async function getRecordById(id){
    const db=await openDb();
@@ -156,7 +181,23 @@
    await transactionDone(transaction);
   }
   async function hashBlob(blob,onProgress){
-   if(!window.crypto?.subtle||!blob?.slice)return null;
+   if(!blob?.slice)return null;
+   if(blob.size>0&&blob.size<=4*1024*1024&&window.__retrotitlesWorker?.sha256){
+    try{
+     const bytes=await blob.arrayBuffer();
+     const workerDigest=await window.__retrotitlesWorker.sha256(bytes);
+     onProgress?.(blob.size,blob.size);
+     if(workerDigest&&!workerDigest.startsWith('crc32-')){
+      // Match the chunked digest format for consistent duplicate detection on blobs <= 4 MB
+      const raw=new Uint8Array(workerDigest.match(/.{2}/g).map(h=>parseInt(h,16)));
+      const finalInput=new Uint8Array(40),view=new DataView(finalInput.buffer);
+      view.setUint32(0,Math.floor(blob.size/0x100000000));view.setUint32(4,blob.size>>>0);
+      finalInput.set(raw,8);
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',finalInput)),byte=>byte.toString(16).padStart(2,'0')).join('');
+     }
+    }catch(e){}
+   }
+   if(!window.crypto?.subtle)return null;
    const chunkSize=2*1024*1024,digests=[];
    for(let offset=0;offset<blob.size;offset+=chunkSize){
     const bytes=await blob.slice(offset,offset+chunkSize).arrayBuffer();
@@ -198,17 +239,26 @@
     const transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
     store.put(previous);
     replacedChildren.forEach(item=>{item.superseded=true;store.put(item)});
-    store.put(record);await transactionDone(transaction);
+    store.put(record);
+    await transactionDone(transaction);
+    await patchSummaryIndex(items=>{
+     const map=new Map(items.map(it=>[it.id,it]));
+     map.set(previous.id,toSummaryRecord(previous));
+     replacedChildren.forEach(item=>map.set(item.id,toSummaryRecord(item)));
+     map.set(record.id,toSummaryRecord(record));
+     return Array.from(map.values());
+    });
     if(previous.hash!==record.hash)msg('Updated '+record.name+'.');
    }else{
     const transaction=db.transaction(STORE,'readwrite');
     transaction.objectStore(STORE).put(record);await transactionDone(transaction);
+    await patchSummaryIndex(items=>{items.push(toSummaryRecord(record));return items});
    }
    return{id:record.id,duplicate:false,record:{...record,addedAt:record.addedAt||now}};
   }
   async function writeBatchRecords(entries){
    if(!entries.length)return [];
-   const db=await openDb(),chunks=80,saved=[];
+   const db=await openDb(),chunks=80,saved=[],supersededIds=new Set();
    for(let offset=0;offset<entries.length;offset+=chunks){
     const slice=entries.slice(offset,offset+chunks);
     const fullPreviousList=await Promise.all(slice.map(async item=>{
@@ -220,6 +270,7 @@
      const {record}=slice[i],prev=fullPreviousList[i];
      if(prev){
       prev.superseded=true;
+      supersededIds.add(prev.id);
       store.put(prev);
      }
      store.put(record);
@@ -228,6 +279,12 @@
     await transactionDone(transaction);
     if(offset+chunks<entries.length)await new Promise(resolve=>setTimeout(resolve,0));
    }
+   await patchSummaryIndex(items=>{
+    const map=new Map(items.map(it=>[it.id,it]));
+    supersededIds.forEach(id=>{const entry=map.get(id);if(entry)entry.superseded=true});
+    saved.forEach(rec=>map.set(rec.id,toSummaryRecord(rec)));
+    return Array.from(map.values());
+   });
    return saved;
   }
   function queueRecord(record){
@@ -476,6 +533,7 @@
    const existing=await getRecordById(id);
    const db=await openDb(),transaction=db.transaction(STORE,'readwrite');
    transaction.objectStore(STORE).delete(id);await transactionDone(transaction);
+   await patchSummaryIndex(items=>items.filter(it=>it.id!==id));
    selectedFileIds.delete(id);
    if(existing){
     const key=libraryKey(existing);
@@ -500,6 +558,8 @@
     selectedFileIds.delete(record.id);
    });
    await transactionDone(transaction);
+   const removedIds=new Set(records.map(r=>r.id));
+   await patchSummaryIndex(items=>items.filter(it=>!removedIds.has(it.id)));
    await pruneOrphanedLibraryState(records.map(record=>libraryKey(record)).filter(Boolean),[prefix]).catch(()=>{});
    window.dispatchEvent(new CustomEvent('library-updated'));
    msg('Deleted folder '+folderPath+' ('+activeCount+' file'+(activeCount===1?'':'s')+').');
@@ -746,10 +806,10 @@
     const cover=document.createElement('div');cover.className='lp-game-cover';cover.setAttribute('aria-hidden','true');
     if(game.coverBlob instanceof Blob&&game.coverBlob.type.startsWith('image/')){
      cover.classList.add('has-cover');
-     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.referrerPolicy='no-referrer';image.src=URL.createObjectURL(game.coverBlob);libraryCoverUrls.push(image.src);cover.append(image);
+     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.loading='lazy';image.decoding='async';image.referrerPolicy='no-referrer';image.src=URL.createObjectURL(game.coverBlob);libraryCoverUrls.push(image.src);cover.append(image);
     }else{
      cover.classList.add('has-cover','is-system-art');
-     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';image.src=fallbackCoverFor(record);
+     const image=document.createElement('img');image.className='lp-game-cover-image';image.alt='';image.loading='lazy';image.decoding='async';image.referrerPolicy='no-referrer';image.src=fallbackCoverFor(record);
      image.onerror=()=>{image.remove();cover.classList.remove('has-cover')};
      const badge=document.createElement('span');badge.className='lp-cover-system-code';badge.textContent=(record.system==='browser'?'WEB':record.system||extOf(record.name)).toUpperCase().slice(0,6);
      cover.append(image,badge);
@@ -978,6 +1038,7 @@
    const deletedKeys=(cachedRecords||[]).filter(record=>idSet.has(record.id)).map(record=>libraryKey(record)).filter(Boolean);
    const db=await openDb(),transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
    ids.forEach(id=>store.delete(id));await transactionDone(transaction);
+   await patchSummaryIndex(items=>items.filter(it=>!idSet.has(it.id)));
    selectedFileIds.clear();
    await pruneOrphanedLibraryState(deletedKeys,[]).catch(()=>{});
    window.dispatchEvent(new CustomEvent('library-updated'));
@@ -999,6 +1060,7 @@
    });
    const transaction=db.transaction(STORE,'readwrite'),store=transaction.objectStore(STORE);
    updates.forEach(record=>store.put(record));await transactionDone(transaction);
+   await persistSummaryIndex(updates.map(toSummaryRecord));
    window.dispatchEvent(new CustomEvent('library-updated'));
    msg('Rebuilt the file index. '+grouped.size+' current file(s) indexed.');
   }
@@ -1039,6 +1101,7 @@
    transaction.objectStore(META).clear();
    transaction.objectStore(META).put({key:'migration-v1',value:true});
    await transactionDone(transaction);
+   summaryIndexCache=[];
    selectedFileIds.clear();
    window.dispatchEvent(new CustomEvent('library-updated'));
   }
@@ -1069,6 +1132,7 @@
     tx.oncomplete=resolve;
     tx.onerror=()=>reject(tx.error);
    });
+   await patchSummaryIndex(items=>items.map(it=>it.id===recordId?{...it,system}:it));
    window.dispatchEvent(new CustomEvent('library-updated'));
   };
   window.__retrotitlesIngestFiles=ingestFiles;

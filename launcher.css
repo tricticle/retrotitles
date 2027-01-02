@@ -82,7 +82,6 @@ html, body {
     radial-gradient(960px 580px at 8% -6%, rgba(125, 176, 251, 0.22), transparent 64%),
     radial-gradient(840px 520px at 94% 4%, rgba(33, 94, 232, 0.10), transparent 62%),
     radial-gradient(760px 540px at 52% 98%, rgba(125, 176, 251, 0.14), transparent 65%);
-  background-attachment: fixed;
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 14.5px;
@@ -4608,6 +4607,18 @@ body.rt-game-active .hub-drop-icon {
   animation-play-state: paused !important;
 }
 
+/* Disable heavy stacked backdrop-filter blurs behind an actively running game (iOS/mobile FPS boost) */
+body.rt-game-active .hub-rail,
+body.rt-game-active .hub-topbar,
+body.rt-game-active .hub-nav,
+body.rt-game-active .lp-loaded-bar,
+body.rt-game-active .lp-save-manager,
+body.rt-game-active .lp-fullscreen-exit,
+body.rt-game-active .rt-import-pill {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rt-trail-canvas,
   .rt-ambient-sparkles,
@@ -4619,4 +4630,3 @@ body.rt-game-active .hub-drop-icon {
     transform: translate3d(-50%, 0, 0);
   }
 }
-

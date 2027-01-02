@@ -1,5 +1,6 @@
-/* Dual-mode off-thread engine: runs as a dedicated Web Worker for heavy tasks,
- * and exposes main-thread client helpers + an idle-aware task scheduler. */
+/* Dual-mode off-thread engine: runs as a dedicated Web Worker for heavy import
+ * tasks (CRC32, SHA-256 hashing, ZIP path sorting, metadata indexing), and
+ * exposes main-thread client helpers plus an idle-aware task scheduler. */
 (() => {
   const isWorker = typeof importScripts === 'function' && typeof window === 'undefined';
 
@@ -19,13 +20,21 @@
     return (crc ^ 0xffffffff) >>> 0;
   }
 
-  function isBlankRgba(rgba) {
-    if (!rgba || !rgba.length) return true;
-    const step = Math.max(4, Math.floor(rgba.length / 256) * 4);
-    for (let i = 0; i < rgba.length; i += step) {
-      if (rgba[i + 3] > 8) return false;
+  function bytesToHex(buffer) {
+    const view = new Uint8Array(buffer);
+    let out = '';
+    for (let i = 0; i < view.length; i++) out += view[i].toString(16).padStart(2, '0');
+    return out;
+  }
+
+  async function computeSha256Hex(buffer) {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      return bytesToHex(digest);
     }
-    return true;
+    // Lightweight fallback fingerprint when SubtleCrypto is unavailable
+    const bytes = new Uint8Array(buffer);
+    return 'crc32-' + computeCrc32(bytes).toString(16).padStart(8, '0') + '-' + bytes.byteLength.toString(16);
   }
 
   function sortCandidatePaths(paths) {
@@ -38,19 +47,47 @@
     });
   }
 
+  function indexMetadata(items) {
+    if (!Array.isArray(items)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i] || {};
+      const path = String(raw.path || raw.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      const key = path.toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const slash = path.lastIndexOf('/');
+      const name = slash >= 0 ? path.slice(slash + 1) : path;
+      const dot = name.lastIndexOf('.');
+      const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+      out.push({
+        path,
+        normalizedPath: key,
+        name,
+        ext,
+        size: Number(raw.size) || 0,
+        lastModified: Number(raw.lastModified) || 0
+      });
+    }
+    return out.sort((a, b) => a.normalizedPath.localeCompare(b.normalizedPath));
+  }
+
   if (isWorker) {
-    self.onmessage = event => {
+    self.onmessage = async event => {
       const { id, task, payload } = event.data || {};
       try {
         let result = null;
         if (task === 'crc32') {
           const bytes = payload instanceof ArrayBuffer ? new Uint8Array(payload) : new Uint8Array(payload || []);
           result = computeCrc32(bytes);
-        } else if (task === 'isBlankRgba') {
-          const rgba = payload instanceof ArrayBuffer ? new Uint8ClampedArray(payload) : payload;
-          result = isBlankRgba(rgba);
+        } else if (task === 'sha256') {
+          const buffer = payload instanceof ArrayBuffer ? payload : new Uint8Array(payload || []).buffer;
+          result = await computeSha256Hex(buffer);
         } else if (task === 'sortCandidatePaths') {
           result = sortCandidatePaths(payload);
+        } else if (task === 'indexMetadata') {
+          result = indexMetadata(payload);
         } else if (task === 'ping') {
           result = { ok: true, threads: true };
         }
@@ -62,7 +99,7 @@
     return;
   }
 
-  // Main-thread client + graceful fallback + idle-priority scheduler
+  // Main-thread client with graceful fallback + idle-priority scheduler
   let worker = null;
   let workerFailed = false;
   let seq = 1;
@@ -95,26 +132,31 @@
     }
   }
 
+  function runFallback(task, payload) {
+    try {
+      if (task === 'crc32') {
+        const bytes = payload instanceof ArrayBuffer ? new Uint8Array(payload) : new Uint8Array(payload || []);
+        return Promise.resolve(computeCrc32(bytes));
+      }
+      if (task === 'sha256') {
+        const buffer = payload instanceof ArrayBuffer ? payload : new Uint8Array(payload || []).buffer;
+        return computeSha256Hex(buffer);
+      }
+      if (task === 'sortCandidatePaths') {
+        return Promise.resolve(sortCandidatePaths(payload));
+      }
+      if (task === 'indexMetadata') {
+        return Promise.resolve(indexMetadata(payload));
+      }
+      return Promise.resolve(null);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
   function runTask(task, payload, transfer = []) {
     const w = getWorker();
-    if (!w) {
-      try {
-        if (task === 'crc32') {
-          const bytes = payload instanceof ArrayBuffer ? new Uint8Array(payload) : new Uint8Array(payload || []);
-          return Promise.resolve(computeCrc32(bytes));
-        }
-        if (task === 'isBlankRgba') {
-          const rgba = payload instanceof ArrayBuffer ? new Uint8ClampedArray(payload) : payload;
-          return Promise.resolve(isBlankRgba(rgba));
-        }
-        if (task === 'sortCandidatePaths') {
-          return Promise.resolve(sortCandidatePaths(payload));
-        }
-        return Promise.resolve(null);
-      } catch (err) {
-        return Promise.reject(err);
-      }
-    }
+    if (!w) return runFallback(task, payload);
     const id = seq++;
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
@@ -122,7 +164,7 @@
         w.postMessage({ id, task, payload }, transfer);
       } catch (err) {
         pending.delete(id);
-        reject(err);
+        runFallback(task, payload).then(resolve, reject);
       }
     });
   }
@@ -180,11 +222,19 @@
       }
       return runTask('crc32', new Uint8Array(0).buffer);
     },
-    isBlankRgba: rgba => {
-      const copy = rgba instanceof Uint8ClampedArray ? rgba.slice() : new Uint8ClampedArray(rgba || []);
-      return runTask('isBlankRgba', copy.buffer, [copy.buffer]);
+    sha256: bytes => {
+      if (bytes instanceof ArrayBuffer) {
+        const copy = bytes.slice(0);
+        return runTask('sha256', copy, [copy]);
+      }
+      if (ArrayBuffer.isView(bytes)) {
+        const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        return runTask('sha256', copy, [copy]);
+      }
+      return runTask('sha256', new ArrayBuffer(0));
     },
     sortCandidatePaths: paths => runTask('sortCandidatePaths', Array.isArray(paths) ? paths : []),
+    indexMetadata: items => runTask('indexMetadata', Array.isArray(items) ? items : []),
     terminate() {
       if (worker) {
         try { worker.terminate(); } catch (e) {}

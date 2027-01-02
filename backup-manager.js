@@ -3,6 +3,8 @@
  const MAX_EXPANDED_BYTES=512*1024*1024;
  const MAX_ARCHIVE_ENTRIES=2500;
  const MAX_MANIFEST_BYTES=4*1024*1024;
+ const MAGIC=new Uint8Array([0x52,0x54,0x42,0x41,0x4b,0x31,0x00,0x00]); // RTBAK1\0\0
+ const PBKDF2_ITERATIONS=120000;
  const settingKey=key=>key.startsWith('retrotitles-')||key==='gr-keys'||key==='ejs-settings'||/^ejs-.+-settings$/.test(key);
  const safeRelativePath=value=>{
   if(typeof value!=='string'||!value.trim()||value.startsWith('/')||value.includes('\\'))return null;
@@ -10,6 +12,42 @@
   if(parts.some(part=>!part||part==='.'||part==='..'||part.includes('\0')))return null;
   return parts.join('/');
  };
+ function hasMagicHeader(bytes){
+  if(!(bytes instanceof Uint8Array)||bytes.byteLength<MAGIC.byteLength+28)return false;
+  for(let i=0;i<MAGIC.byteLength;i++)if(bytes[i]!==MAGIC[i])return false;
+  return true;
+ }
+ async function deriveAesKey(passphrase,salt){
+  if(!window.crypto?.subtle)throw new Error('Web Crypto encryption is unavailable in this browser.');
+  const baseKey=await crypto.subtle.importKey('raw',new TextEncoder().encode(passphrase),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey(
+   {name:'PBKDF2',salt,iterations:PBKDF2_ITERATIONS,hash:'SHA-256'},
+   baseKey,
+   {name:'AES-GCM',length:256},
+   false,
+   ['encrypt','decrypt']
+  );
+ }
+ async function encryptBundle(blob,passphrase){
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await deriveAesKey(passphrase,salt);
+  const plain=await blob.arrayBuffer();
+  const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain));
+  return new Blob([MAGIC,salt,iv,cipher],{type:'application/octet-stream'});
+ }
+ async function decryptBundle(bytes,passphrase){
+  const salt=bytes.subarray(MAGIC.byteLength,MAGIC.byteLength+16);
+  const iv=bytes.subarray(MAGIC.byteLength+16,MAGIC.byteLength+28);
+  const cipher=bytes.subarray(MAGIC.byteLength+28);
+  const key=await deriveAesKey(passphrase,salt);
+  try{
+   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv},key,cipher);
+   return new Blob([plain],{type:'application/zip'});
+  }catch(e){
+   throw new Error('Wrong passphrase or corrupted encrypted backup.');
+  }
+ }
  function status(message){const output=document.getElementById('backup-status');if(output)output.textContent=message}
  function collectSettings(){
   const settings={};
@@ -42,11 +80,26 @@
   const size=Number(entry?._data?.uncompressedSize??entry?._data?.compressedSize??0);
   return Number.isFinite(size)&&size>=0?size:0;
  }
- async function createBackup(){
-  const button=document.getElementById('backup-export');
-  button.disabled=true;
+ async function createBackup({forceEncrypted=false}={}){
+  const exportBtn=document.getElementById('backup-export');
+  const encBtn=document.getElementById('backup-export-encrypted');
+  const passInput=document.getElementById('backup-passphrase');
+  let passphrase=(passInput?.value||'').trim();
+  if(forceEncrypted&&!passphrase){
+   passphrase=(window.prompt('Enter a passphrase to encrypt this .rtbak backup (keep it safe — it cannot be recovered):')||'').trim();
+   if(!passphrase){status('Encrypted export canceled: no passphrase entered.');return}
+   if(passInput)passInput.value=passphrase;
+  }
+  const encrypted=Boolean(passphrase);
+  if(encrypted&&passphrase.length<4){
+   status('Use a passphrase of at least 4 characters for encrypted backups.');
+   window.__retrotitlesFeedback?.play?.('error');
+   return;
+  }
+  if(exportBtn)exportBtn.disabled=true;
+  if(encBtn)encBtn.disabled=true;
   try{
-   status('Preparing your private backup…');
+   status(encrypted?'Preparing your encrypted backup…':'Preparing your private backup…');
    const [Zip,library,saveEntries]=await Promise.all([
     ensureZip(),
     window.__retrotitlesFileBackup.createSnapshot({includeFiles:document.getElementById('backup-include-files').checked}),
@@ -64,7 +117,7 @@
     }
     manifest.library.games[key]=game;
    }
-   library.files.forEach((entry,index)=>{
+   library.files.forEach((entry)=>{
     const path=safeRelativePath(entry.path);
     if(!path||!(entry.blob instanceof Blob))return;
     const archivePath='files/'+path;
@@ -77,24 +130,43 @@
     manifest.saves.push({key:entry.key,path,size:entry.bytes.byteLength});
    });
    zip.file('manifest.json',JSON.stringify(manifest,null,2));
-   const blob=await zip.generateAsync({type:'blob',compression:'STORE',streamFiles:true},metadata=>{
+   let blob=await zip.generateAsync({type:'blob',compression:'STORE',streamFiles:true},metadata=>{
     if(metadata.percent<100)status('Building backup… '+Math.round(metadata.percent)+'%');
    });
+   if(encrypted){
+    status('Encrypting backup with AES-256-GCM…');
+    blob=await encryptBundle(blob,passphrase);
+   }
    if(blob.size>MAX_ARCHIVE_BYTES)throw new Error('This backup is larger than 512 MB. Turn off library files or split the backup into smaller files.');
-   const date=new Date().toISOString().slice(0,10),filename='retrotitles-backup-'+date+'.zip';
+   const date=new Date().toISOString().slice(0,10),filename='retrotitles-backup-'+date+(encrypted?'.rtbak':'.zip');
    if(window.__retrotitlesDownloadBlob){await window.__retrotitlesDownloadBlob(blob,filename);}
    else{const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;document.body.appendChild(link);link.click();setTimeout(()=>{link.remove();URL.revokeObjectURL(url)},15000);}
    const skippedFiles=library.skippedLinkedFiles||0;
-   status('Backup downloaded: '+manifest.files.length+' library file'+(manifest.files.length===1?'':'s')+', '+manifest.saves.length+' save state'+(manifest.saves.length===1?'':'s')+'.');
-   if(skippedFiles)status('Backup downloaded. '+skippedFiles+' disk-linked file'+(skippedFiles===1?' was':'s were')+' skipped; only locally copied files can be bundled.');
-  }catch(error){status('Could not create backup: '+error.message);window.__retrotitlesLog?.('error','Could not create a portable backup: '+error.message,'backup')}
-  finally{button.disabled=false}
+   window.__retrotitlesFeedback?.play?.('success');
+   status((encrypted?'Encrypted backup downloaded: ':'Backup downloaded: ')+manifest.files.length+' library file'+(manifest.files.length===1?'':'s')+', '+manifest.saves.length+' save state'+(manifest.saves.length===1?'':'s')+'.');
+   if(skippedFiles)status((encrypted?'Encrypted backup downloaded. ':'Backup downloaded. ')+skippedFiles+' disk-linked file'+(skippedFiles===1?' was':'s were')+' skipped; only locally copied files can be bundled.');
+  }catch(error){window.__retrotitlesFeedback?.play?.('error');status('Could not create backup: '+error.message);window.__retrotitlesLog?.('error','Could not create a portable backup: '+error.message,'backup')}
+  finally{if(exportBtn)exportBtn.disabled=false;if(encBtn)encBtn.disabled=false}
  }
  async function restoreBackup(file){
   if(!file) return;
   if(file.size>MAX_ARCHIVE_BYTES)throw new Error('This backup is larger than 512 MB and cannot be opened safely in this browser.');
-  const Zip=await ensureZip(),zip=await Zip.loadAsync(file,{checkCRC32:false}),manifestFile=zip.file('manifest.json');
-  if(!manifestFile||manifestEntrySize(manifestFile)>MAX_MANIFEST_BYTES)throw new Error('This ZIP does not contain a valid RetroTitles backup manifest.');
+  let payload=file;
+  const headBytes=new Uint8Array(await file.slice(0,MAGIC.byteLength+28).arrayBuffer());
+  if(hasMagicHeader(headBytes)||/\.rtbak$/i.test(file.name)){
+   const passInput=document.getElementById('backup-passphrase');
+   let passphrase=(passInput?.value||'').trim();
+   if(!passphrase){
+    passphrase=(window.prompt('Enter the passphrase used to encrypt this .rtbak backup:')||'').trim();
+   }
+   if(!passphrase)throw new Error('A passphrase is required to decrypt this .rtbak backup.');
+   status('Decrypting backup with AES-256-GCM…');
+   const allBytes=new Uint8Array(await file.arrayBuffer());
+   if(!hasMagicHeader(allBytes))throw new Error('This .rtbak file is not a valid encrypted RetroTitles backup.');
+   payload=await decryptBundle(allBytes,passphrase);
+  }
+  const Zip=await ensureZip(),zip=await Zip.loadAsync(payload,{checkCRC32:false}),manifestFile=zip.file('manifest.json');
+  if(!manifestFile||manifestEntrySize(manifestFile)>MAX_MANIFEST_BYTES)throw new Error('This archive does not contain a valid RetroTitles backup manifest.');
   const manifest=JSON.parse(await manifestFile.async('string'));
   if(manifest.format!=='retrotitles-backup'||manifest.version!==1||!manifest.library)throw new Error('This backup format is not supported.');
   if(!Array.isArray(manifest.covers)||!Array.isArray(manifest.files)||!Array.isArray(manifest.saves)||Object.keys(zip.files).length>MAX_ARCHIVE_ENTRIES)throw new Error('This backup has an invalid or oversized file list.');
@@ -157,19 +229,21 @@
     catch(prefErr){skippedSettings++;window.__retrotitlesLog?.('warn','Could not restore preference '+key+': '+prefErr.message,'backup')}
    }
    await window.__retrotitlesRefreshFiles?.();
+   window.__retrotitlesFeedback?.play?.('success');
    status('Restore complete: '+libraryResult.filesAdded+' new library file'+(libraryResult.filesAdded===1?'':'s')+', '+libraryResult.filesSkipped+' existing file'+(libraryResult.filesSkipped===1?'':'s')+' kept, '+saveResult.imported+' save state'+(saveResult.imported===1?'':'s')+' restored, '+saveResult.skipped+' existing save state'+(saveResult.skipped===1?'':'s')+' kept, '+restoredSettings+' preference'+(restoredSettings===1?'':'s')+' applied'+(skippedSettings?' ('+skippedSettings+' skipped)':'')+'.'+(restoredSettings?' Reload to apply imported preferences.':''));
-  }catch(error){status('Restore stopped: '+error.message);window.__retrotitlesLog?.('error','Could not restore a portable backup: '+error.message,'backup')}
+  }catch(error){window.__retrotitlesFeedback?.play?.('error');status('Restore stopped: '+error.message);window.__retrotitlesLog?.('error','Could not restore a portable backup: '+error.message,'backup')}
   finally{button.disabled=false}
  }
  function initialize(){
-  const exportButton=document.getElementById('backup-export'),restoreButton=document.getElementById('backup-restore'),fileInput=document.getElementById('backup-import-file');
-  exportButton.addEventListener('click',createBackup);
-  restoreButton.addEventListener('click',()=>fileInput.click());
-  fileInput.addEventListener('change',event=>{
+  const exportButton=document.getElementById('backup-export'),exportEncryptedButton=document.getElementById('backup-export-encrypted'),restoreButton=document.getElementById('backup-restore'),fileInput=document.getElementById('backup-import-file');
+  exportButton?.addEventListener('click',()=>createBackup({forceEncrypted:false}));
+  exportEncryptedButton?.addEventListener('click',()=>createBackup({forceEncrypted:true}));
+  restoreButton?.addEventListener('click',()=>fileInput.click());
+  fileInput?.addEventListener('change',event=>{
    const file=event.target.files?.[0];event.target.value='';
    if(!file)return;
    const button=document.getElementById('backup-restore');button.disabled=true;status('Reading backup…');
-   restoreBackup(file).catch(error=>{status('Could not restore backup: '+error.message);window.__retrotitlesLog?.('error','Could not read a portable backup: '+error.message,'backup')}).finally(()=>{button.disabled=false});
+   restoreBackup(file).catch(error=>{window.__retrotitlesFeedback?.play?.('error');status('Could not restore backup: '+error.message);window.__retrotitlesLog?.('error','Could not read a portable backup: '+error.message,'backup')}).finally(()=>{button.disabled=false});
   });
  }
  document.addEventListener('DOMContentLoaded',initialize);

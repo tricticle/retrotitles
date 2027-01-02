@@ -22,12 +22,14 @@ async function getFreePort() {
 function verifyStaticAndRuntimeAssets() {
   const requiredFiles = [
     'index.html', 'launcher.css', 'launcher.js', 'compatibility.js', 'controls-manager.js',
+    'worker-engine.js', 'feedback-engine.js',
     'upscaler.js', 'setup-manager.js', 'file-manager.js', 'save-manager.js', 'backup-manager.js',
     'pwa.js', 'sw.js', 'icons.js', 'jszip.min.js', 'manifest.webmanifest', 'favicon.svg', 'server.js',
     'src/assets/images/gamehub_hero_console_1795946685963.jpg',
     'src/assets/images/cover_arcade_cabinet_1795946686892.jpg',
     'src/assets/images/cover_cartridge_classic_1795946687035.jpg',
     'src/assets/images/cover_handheld_pocket_1795946688256.jpg',
+    'runtime/unrar/unrar.wasm', 'runtime/unrar/unrar-loader.js', 'runtime/zip/zip-loader.js',
     'runtime/ruffle/ruffle.js',
     'runtime/pyodide/pyodide.js', 'runtime/pyodide/pyodide.asm.js', 'runtime/pyodide/pyodide.asm.wasm', 'runtime/pyodide/python_stdlib.zip', 'runtime/pyodide/pyodide-lock.json',
     'runtime/live2d/live2dcubismcore.min.js', 'runtime/live2d/live2d.min.js', 'runtime/live2d/pixi-live2d-display.min.js',
@@ -131,7 +133,14 @@ async function verifyServerEndpoints() {
       assert.equal(res.status, 404, `Blocked path ${blocked} returned ${res.status}`);
     }
 
-    console.log('PASS server HTTP, MIME, COOP/COEP/CORP, and security blocklist checks');
+    // Compression check (Brotli / Gzip)
+    const compRes = await fetch(`${baseUrl}/launcher.js`, { headers: { 'Accept-Encoding': 'br, gzip' } });
+    assert.equal(compRes.status, 200);
+    const enc = compRes.headers.get('content-encoding') || '';
+    assert.ok(enc === 'br' || enc === 'gzip', `Expected br or gzip compression for launcher.js, got "${enc}"`);
+    assert.ok((compRes.headers.get('vary') || '').toLowerCase().includes('accept-encoding'), 'Expected Vary: Accept-Encoding header');
+
+    console.log('PASS server HTTP, MIME, compression, COOP/COEP/CORP, and security blocklist checks');
   } finally {
     child.kill('SIGTERM');
     await new Promise(r => child.once('exit', r));
@@ -440,7 +449,18 @@ function verifyAuditFixes() {
   assert.ok(sevenZBody.includes('isDesktopRpgMaker(arcNames)'), 'launcher.js .7z branch must check isDesktopRpgMaker');
   assert.ok(sevenZBody.includes('inspectRpgMaker(arcNames)'), 'launcher.js .7z branch must check inspectRpgMaker');
 
-  console.log('PASS audit regression checks (controls, sw.js, IndexedDB, backup, runtime probe, 7z)');
+  // 6. Performance optimization & new feature invariants
+  const indexSize = fs.statSync(path.join(ROOT, 'index.html')).size;
+  assert.ok(indexSize < 120 * 1024, `index.html should stay lean (<120 KB), got ${indexSize} bytes`);
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'launcher.css'), 'utf8');
+  assert.ok(!cssSrc.includes('background-attachment: fixed'), 'launcher.css must not use background-attachment: fixed');
+  assert.ok(cssSrc.includes('body.rt-game-active .hub-rail'), 'launcher.css must disable stacked blurs while a game is active');
+  assert.ok(!launcherSrc.split('\n').some(line => !line.trim().startsWith('//') && /preserveDrawingBuffer\s*:\s*true/.test(line)), 'launcher.js must not force preserveDrawingBuffer: true');
+  const smSrc = fs.readFileSync(path.join(ROOT, 'save-manager.js'), 'utf8');
+  assert.ok(!smSrc.includes('openCursor('), 'save-manager.js must use getAllKeys() instead of openCursor()');
+  assert.ok(bmSrc.includes('AES-GCM') && bmSrc.includes('PBKDF2') && bmSrc.includes('RTBAK'), 'backup-manager.js must support AES-256-GCM encrypted .rtbak backups');
+
+  console.log('PASS audit regression & optimization checks (controls, sw.js, IndexedDB, backup, runtime probe, 7z, perf)');
 }
 
 verifyStaticAndRuntimeAssets();
