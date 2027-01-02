@@ -340,7 +340,7 @@
        <span class="rt-orbit-ring" aria-hidden="true"></span>
        <span class="hub-play-loading-icon"><svg data-lucide="disc" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
       </div>
-       <p class="lp-eyebrow">Launching Title</p>
+      <p class="lp-eyebrow">Launching Title</p>
       <h2 id="play-loading-title">Preparing game…</h2>
       <p id="play-loading-meta" class="hub-play-loading-meta">Reading local storage</p>
       <div class="hub-play-loading-bar-wrap">
@@ -465,16 +465,18 @@
         <span>Smoothing Strength <strong id="up-smooth-strength-val" class="hub-mono">65%</strong></span>
         <input id="up-smooth-strength" type="range" min="0" max="100" step="5" value="65">
        </label>
-       <label class="lp-setting-toggle" for="up-fps-boost">
-        <span>120 Hz frame smoothing (FPS boost)</span>
-        <input id="up-fps-boost" type="checkbox">
-       </label>
-       <label class="lp-setting-toggle" for="up-auto-system-presets">
-        <span>Remember &amp; apply preset per system</span>
-        <input id="up-auto-system-presets" type="checkbox" checked>
-       </label>
-       <p class="hub-upscaler-note">Motion-weighted temporal blending smooths 30/60 FPS titles on 90/120 Hz displays without generating fake frames; 1x DPR reduces mobile GPU fill-rate load.</p>
-      </div>
+       </div>
+       <div class="hub-upscaler-toggles">
+        <label class="lp-setting-toggle" for="up-fps-boost">
+         <span>120 Hz frame smoothing (FPS boost)</span>
+         <input id="up-fps-boost" type="checkbox">
+        </label>
+        <label class="lp-setting-toggle" for="up-auto-system-presets">
+         <span>Remember &amp; apply preset per system</span>
+         <input id="up-auto-system-presets" type="checkbox" checked>
+        </label>
+        <p class="hub-upscaler-note">Motion-weighted temporal blending smooths 30/60 FPS titles on 90/120 Hz displays without generating fake frames; 1x DPR reduces mobile GPU fill-rate load.</p>
+       </div>
      </section>
 
      <div id="player" class="lp-player">
@@ -527,7 +529,7 @@
    </section>
 
    <!-- PANEL: FILES -->
-   <section id="panel-files" class="lp-tabpanel" role="tabpanel" aria-labelledby="tab-files" tabindex="0" hidden>
+   <section id="panel-files" class="lp-tabpanel lp-files-panel" role="tabpanel" aria-labelledby="tab-files" tabindex="0" hidden>
     <div class="lp-library-heading lp-panel-heading">
      <div><p class="lp-aside-label">Unified Storage</p><h1>Files &amp; Folders</h1></div>
     </div>
@@ -808,7 +810,7 @@
 <!-- SETTINGS DIALOG -->
 <dialog id="settings-dialog" class="lp-settings-dialog" aria-labelledby="settings-title">
  <form method="dialog" class="lp-settings-sheet">
-  <header class="lp-settings-heading"><div><p class="lp-aside-label">Preferences</p><h1 id="settings-title">Settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close settings">×</button></header>
+  <header class="lp-settings-heading"><div><p class="lp-aside-label">Preferences</p><h1 id="settings-title">Settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close settings"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button></header>
   <div class="lp-settings-content">
    <section class="lp-settings-group" aria-labelledby="general-settings-title"><h2 id="general-settings-title">General</h2><p>Files, BIOS firmware, upscaling profiles, and save states remain strictly local inside your browser.</p></section>
    <section class="lp-settings-group" aria-labelledby="player-filter-settings-title"><h2 id="player-filter-settings-title">Legacy Iframe Filter</h2><label class="lp-setting-row" for="player-visual-filter"><span>Color filter</span><select id="player-visual-filter"><option value="none">Original</option><option value="grayscale">Grayscale</option><option value="sepia">Sepia</option><option value="invert">Invert</option><option value="contrast">High contrast</option></select></label><p>Optional CSS filter stacked with the WebGL2 Auto-HDR pipeline.</p></section>
@@ -828,7 +830,7 @@
 <!-- GAME SETTINGS DIALOG -->
 <dialog id="game-settings-dialog" class="lp-settings-dialog lp-game-settings-dialog" aria-labelledby="game-settings-title">
  <form method="dialog" class="lp-settings-sheet">
-  <header class="lp-settings-heading"><div><p class="lp-aside-label">Current session</p><h1 id="game-settings-title">Game settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close game settings">×</button></header>
+  <header class="lp-settings-heading"><div><p class="lp-aside-label">Current session</p><h1 id="game-settings-title">Game settings</h1></div><button class="lp-settings-close" type="submit" aria-label="Close game settings"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button></header>
   <div class="lp-settings-content">
    <p id="game-settings-status" class="lp-runtime-note" role="status">Settings apply to the active title when supported.</p>
    <section class="lp-settings-group" aria-labelledby="game-display-title">
@@ -873,7 +875,7 @@
   <header class="lp-settings-heading"><div><p class="lp-aside-label">Your library</p><h1 id="game-details-title">Game details</h1></div><button id="game-details-close" class="lp-settings-close" type="button" aria-label="Close game details"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button></header>
   <div class="lp-settings-content">
    <section class="lp-settings-group" aria-labelledby="game-details-fields-title"><h2 id="game-details-fields-title">Personalize this title</h2><label class="lp-setting-row" for="game-details-name"><span>Display name</span><input id="game-details-name" type="text" maxlength="120" autocomplete="off"></label><label class="lp-setting-row" for="game-details-tags"><span>Tags</span><input id="game-details-tags" type="text" maxlength="256" placeholder="arcade, co-op, favorite"></label><label class="lp-setting-row" for="game-details-collections"><span>Collections</span><input id="game-details-collections" type="text" maxlength="256" placeholder="Weekend picks, Platformers"></label><label class="lp-setting-row" for="game-details-cover"><span>Cover image</span><input id="game-details-cover" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><img id="game-details-cover-preview" class="lp-game-details-cover-preview" alt="" hidden><label class="lp-setting-toggle" for="game-details-remove-cover"><span>Remove saved cover image</span><input id="game-details-remove-cover" type="checkbox"></label><p id="game-details-status" role="status" aria-live="polite"></p></section>
-   <div class="lp-backup-actions"><button id="game-details-cancel" class="lp-button" type="button">Cancel</button><button class="lp-button lp-details-save" type="submit"><svg data-lucide="save" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Save details</span></button></div>
+   <div class="lp-backup-actions lp-dialog-actions"><button id="game-details-cancel" class="lp-button" type="button">Cancel</button><button class="lp-primary" type="submit"><svg data-lucide="save" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Save details</span></button></div>
   </div>
  </form>
 </dialog>
@@ -883,7 +885,7 @@
  <div class="lp-settings-sheet">
   <header class="lp-settings-heading">
    <div><p class="lp-aside-label">Auto-Setup</p><h1 id="setup-picker-title">Select System</h1></div>
-   <button id="setup-picker-close" class="lp-settings-close" type="button" aria-label="Cancel selection">×</button>
+   <button id="setup-picker-close" class="lp-settings-close" type="button" aria-label="Cancel selection"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
   </header>
   <div class="lp-settings-content">
    <p id="setup-picker-desc">Choose which system core should launch this file.</p>
@@ -891,7 +893,7 @@
     <span>Target Platform</span>
     <select id="setup-picker-select"></select>
    </label>
-   <div class="lp-backup-actions">
+   <div class="lp-backup-actions lp-dialog-actions">
     <button id="setup-picker-cancel" class="lp-button" type="button">Cancel</button>
     <button id="setup-picker-confirm" class="lp-primary" type="button"><svg data-lucide="play" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Launch Title</span></button>
    </div>
@@ -904,7 +906,7 @@
  <div class="lp-settings-sheet">
   <header class="lp-settings-heading">
    <div><p class="lp-aside-label">Firmware Required</p><h1 id="bios-prompt-title">BIOS Required</h1></div>
-   <button id="bios-prompt-close" class="lp-settings-close" type="button" aria-label="Close">×</button>
+   <button id="bios-prompt-close" class="lp-settings-close" type="button" aria-label="Close"><svg data-lucide="x" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
   </header>
   <div class="lp-settings-content">
    <p id="bios-prompt-desc">Select the required BIOS file from your device.</p>
@@ -912,7 +914,7 @@
     <span>Choose BIOS file</span>
     <input id="bios-prompt-input" type="file">
    </label>
-   <div class="lp-backup-actions">
+   <div class="lp-backup-actions lp-dialog-actions">
     <button id="bios-prompt-cancel" class="lp-button" type="button">Cancel Launch</button>
    </div>
   </div>
