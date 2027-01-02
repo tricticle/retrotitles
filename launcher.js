@@ -132,6 +132,7 @@ function updatePlayLoadingProgress(statusText, progress = null) {
   }
 }
 function setPlayLoading(active, { title = '', meta = '', status = '', progress = null } = {}) {
+  const wasActive = playLoadingActive;
   playLoadingActive = Boolean(active);
   const card = $('play-loading');
   if (card) card.hidden = !playLoadingActive;
@@ -140,6 +141,9 @@ function setPlayLoading(active, { title = '', meta = '', status = '', progress =
     if (meta && $('play-loading-meta')) $('play-loading-meta').textContent = meta;
     updatePlayLoadingProgress(status || 'Reading local file & initializing runtime…', progress);
     activateTab('play');
+    if (!wasActive) {
+      requestAnimationFrame(() => window.__retrotitlesSparkle?.($('play-loading')?.querySelector('.rt-launch-orb') || $('play-loading'), 12));
+    }
   }
   syncPlayEmpty();
 }
@@ -189,6 +193,7 @@ const reportIngestProgress = progress => {
     text = 'Saved ' + progress.fileName + ' locally — ' + percent + '% (' + progress.fileIndex + ' of ' + progress.fileCount + ')';
   }
   msg(text, true, 'info', progress.total > 0 ? { done: progress.done, total: progress.total } : null, false);
+  window.__retrotitlesImportFx?.update?.(progress, percent);
 };
 window.__retrotitlesIngestProgress = reportIngestProgress;
 
@@ -3155,6 +3160,8 @@ function cleanupGame() {
   $('fr').removeAttribute('srcdoc');
   $('fr').src = 'about:blank';
   $('stage').style.display = 'none';
+  $('stage').classList.remove('is-opening');
+  document.body.classList.remove('rt-game-active');
   if ($('perf-hud')) $('perf-hud').hidden = true;
   $('player')?.classList.remove('has-top-touch-hud');
   $('save-manager').hidden = true;
@@ -4571,7 +4578,12 @@ function showStream(controls = true, page = '') {
   customControlsAvailable = controls;
   $('ctl').hidden = !controls;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals');
-  $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
+  $('stage').style.display = 'block';
+  document.body.classList.add('rt-game-active');
+  setPlayLoading(false);
+  activateTab('play');
+  playStageOpenFx();
+  play();
 }
 
 async function loadFolder(files, paths = [], requestedLoadId = 0) {
@@ -4635,7 +4647,12 @@ function show(open) {
   if ($('code')) $('code').value = html.length > 1.5e6 ? '/* Code is large (' + Math.round(html.length / 1e6) + ' MB). */' : html;
   $('ctl').hidden = !customControlsAvailable;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-forms allow-modals' + (open ? ' allow-same-origin' : ''));
-  $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
+  $('stage').style.display = 'block';
+  document.body.classList.add('rt-game-active');
+  setPlayLoading(false);
+  activateTab('play');
+  playStageOpenFx();
+  play();
 }
 
 let touchControlsOn = false;
@@ -5552,20 +5569,39 @@ $('drop').onclick = e => { if (!e.target.closest('button, label, input')) $('f')
 $('drop')?.querySelector('.lp-primary')?.addEventListener('click', () => $('f').click());
 
 async function ingestAndLoad(file, source) {
-  try { await load(file, { source }); }
-  catch (error) { msg('Could not open ' + file.name + ': ' + error.message, false, 'error'); }
+  window.__retrotitlesImportFx?.start?.(file?.name || 'Game file');
+  try {
+    await load(file, { source });
+    window.__retrotitlesImportFx?.done?.(file?.name || 'Game');
+  } catch (error) {
+    window.__retrotitlesImportFx?.hide?.();
+    msg('Could not open ' + file.name + ': ' + error.message, false, 'error');
+  }
 }
 
-$('f').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (file) ingestAndLoad(file, 'picker'); };
+$('f').onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) {
+    window.__retrotitlesSparkle?.($('drop'), 12);
+    ingestAndLoad(file, 'picker');
+  }
+};
 $('fb').onclick = async () => {
   if (!window.showDirectoryPicker) { $('fd').click(); return; }
   try {
     const handle = await window.showDirectoryPicker({ mode: 'read' }), items = await filesFromDirectoryHandle(handle);
     if (!items.length) { msg('The selected folder is empty.'); return; }
+    window.__retrotitlesImportFx?.start?.(handle.name || 'Folder');
+    window.__retrotitlesSparkle?.($('drop'), 14);
     const files = items.map(item => item.file), paths = items.map(item => item.path), loadId = ++loadSequence;
     await window.__retrotitlesIngestFiles(items, { source: 'file-handle', onProgress: reportIngestProgress });
+    window.__retrotitlesImportFx?.done?.(handle.name || `${files.length} files`);
     if (loadId === loadSequence) await loadFolder(files, paths, loadId);
-  } catch (error) { if (error.name !== 'AbortError') msg('Could not open folder: ' + error.message, false, 'error'); }
+  } catch (error) {
+    window.__retrotitlesImportFx?.hide?.();
+    if (error.name !== 'AbortError') msg('Could not open folder: ' + error.message, false, 'error');
+  }
 };
 $('fd').onchange = e => {
   const files = Array.from(e.target.files), paths = files.map(file => file.webkitRelativePath || file.name); e.target.value = '';
@@ -5573,28 +5609,44 @@ $('fd').onchange = e => {
   if (isIOSWebKit() && files.length > 1 && paths.every(p => !p.includes('/')) && files.some(f => /^index\.html?$/i.test(f.name))) {
     msg('iOS Files flattened subfolder paths. For multi-folder HTML5 or RPG Maker games on iPhone/iPad, select the .zip archive instead.', false, 'warn');
   }
+  window.__retrotitlesImportFx?.start?.(`${files.length} files`);
+  window.__retrotitlesSparkle?.($('drop'), 14);
   const loadId = ++loadSequence;
   window.__retrotitlesIngestFiles(files, { source: 'folder', onProgress: reportIngestProgress })
-    .then(() => { if (loadId === loadSequence) loadFolder(files, paths, loadId); })
-    .catch(error => msg('Could not add folder files: ' + error.message, false, 'error'));
+    .then(() => {
+      window.__retrotitlesImportFx?.done?.(`${files.length} files`);
+      if (loadId === loadSequence) loadFolder(files, paths, loadId);
+    })
+    .catch(error => {
+      window.__retrotitlesImportFx?.hide?.();
+      msg('Could not add folder files: ' + error.message, false, 'error');
+    });
 };
 
 $('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('is-over'); };
 $('drop').ondragleave = () => $('drop').classList.remove('is-over');
 $('drop').ondrop = async e => {
   e.preventDefault(); $('drop').classList.remove('is-over');
+  window.__retrotitlesSparkle?.({ x: e.clientX, y: e.clientY }, 16);
   try {
+    window.__retrotitlesImportFx?.start?.('Scanning dropped files…');
     msg('Scanning dropped files…', true, 'info', { done: 0, total: 0 }, false);
     const items = await filesFromDrop(e.dataTransfer);
     const files = items.map(item => item.file), paths = items.map(item => item.path);
-    if (!files.length) { msg('No files found in drop.'); return; }
+    if (!files.length) {
+      window.__retrotitlesImportFx?.hide?.();
+      msg('No files found in drop.');
+      return;
+    }
     if (files.length > 1) {
       if (paths.some(path => path.includes('/'))) {
         const loadId = ++loadSequence;
         await window.__retrotitlesIngestFiles(items, { source: 'drag-drop', onProgress: reportIngestProgress });
+        window.__retrotitlesImportFx?.done?.(`${files.length} files`);
         if (loadId === loadSequence) await loadFolder(files, paths, loadId);
       } else {
         await window.__retrotitlesIngestFiles(items, { source: 'drag-drop', onProgress: reportIngestProgress });
+        window.__retrotitlesImportFx?.done?.(`${files.length} files`);
         const cueFile = files.find(f => /\.cue$/i.test(f.name));
         if (cueFile) await loadFolder(files, files.map(f => f.name));
         else msg('Added ' + files.length + ' files to your Library.');
@@ -5605,11 +5657,16 @@ $('drop').ondrop = async e => {
     if (paths[0] && paths[0].includes('/')) {
       const loadId = ++loadSequence;
       await window.__retrotitlesIngestFiles(items, { source: 'drag-drop', onProgress: reportIngestProgress });
+      window.__retrotitlesImportFx?.done?.(file.name);
       if (loadId === loadSequence) await loadFolder(files, paths, loadId);
     } else {
       await load(file, { source: 'drag-drop' });
+      window.__retrotitlesImportFx?.done?.(file.name);
     }
-  } catch (error) { msg('Could not add dropped files: ' + error.message, false, 'error'); }
+  } catch (error) {
+    window.__retrotitlesImportFx?.hide?.();
+    msg('Could not add dropped files: ' + error.message, false, 'error');
+  }
 };
 
 window.addEventListener('message', event => {
@@ -5697,3 +5754,275 @@ $('ctl').onclick = () => setTouchControlsPreference(!touchControlsOn);
 $('play-touch-toggle').addEventListener('click', () => setTouchControlsPreference(!touchControlsOn));
 $('fs').onclick = toggleFullscreen;
 $('fs-exit').onclick = exitFullscreen;
+
+/* ==================== iOS-SMOOTH SPARKLES, OPENING, IMPORT & MOUSE TRAIL ==================== */
+const rtReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+function triggerSparkleBurst(target, count = 14) {
+  if (!target || rtReducedMotion()) return;
+  let cx = window.innerWidth / 2;
+  let cy = window.innerHeight / 2;
+  if (typeof target.x === 'number' && typeof target.y === 'number') {
+    cx = target.x;
+    cy = target.y;
+  } else if (typeof target.getBoundingClientRect === 'function') {
+    const rect = target.getBoundingClientRect();
+    if (!rect.width && !rect.height) return;
+    cx = rect.left + rect.width / 2;
+    cy = rect.top + rect.height / 2;
+  }
+  const colors = ['#7dd3fc', '#38bdf8', '#a5b4fc', '#fde68a', '#ffffff'];
+  const layer = document.createElement('div');
+  layer.className = 'rt-burst-layer';
+  layer.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+    const dist = 30 + Math.random() * 58;
+    const spark = document.createElement('span');
+    spark.className = 'rt-burst-spark';
+    spark.style.left = cx + 'px';
+    spark.style.top = cy + 'px';
+    spark.style.setProperty('--tx', Math.round(Math.cos(angle) * dist) + 'px');
+    spark.style.setProperty('--ty', Math.round(Math.sin(angle) * dist) + 'px');
+    spark.style.setProperty('--rot', Math.round(Math.random() * 190) + 'deg');
+    spark.style.setProperty('--sc', (0.65 + Math.random() * 0.9).toFixed(2));
+    spark.style.setProperty('--spark-color', colors[i % colors.length]);
+    spark.style.animationDelay = Math.round(Math.random() * 55) + 'ms';
+    layer.appendChild(spark);
+  }
+  document.body.appendChild(layer);
+  setTimeout(() => layer.remove(), 860);
+}
+window.__retrotitlesSparkle = triggerSparkleBurst;
+
+function playStageOpenFx() {
+  const stage = $('stage');
+  if (!stage || rtReducedMotion()) return;
+  stage.classList.remove('is-opening');
+  void stage.offsetWidth;
+  stage.classList.add('is-opening');
+  const titleStamp = stage.querySelector('.lp-title-stamp');
+  if (titleStamp) requestAnimationFrame(() => triggerSparkleBurst(titleStamp, 12));
+}
+
+(() => {
+  let hideTimer = 0;
+  let lastBurstAt = 0;
+  const pill = () => $('rt-import-pill');
+  const showPill = () => {
+    const el = pill();
+    if (!el) return null;
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+    el.classList.remove('is-done');
+    el.hidden = false;
+    requestAnimationFrame(() => el.classList.add('is-visible'));
+    return el;
+  };
+  const api = {
+    start(label = 'Importing game…') {
+      const el = showPill();
+      if (!el) return;
+      $('drop')?.classList.add('is-importing');
+      if ($('rt-import-title')) $('rt-import-title').textContent = label;
+      if ($('rt-import-sub')) $('rt-import-sub').textContent = 'Preparing local storage…';
+      if ($('rt-import-pct')) $('rt-import-pct').textContent = '';
+      if ($('rt-import-fill')) $('rt-import-fill').style.width = '14%';
+    },
+    update(progress, percent) {
+      const el = showPill();
+      if (!el || !progress) return;
+      $('drop')?.classList.add('is-importing');
+      const titleEl = $('rt-import-title');
+      const subEl = $('rt-import-sub');
+      const pctEl = $('rt-import-pct');
+      const fillEl = $('rt-import-fill');
+      const phaseLabel = progress.phase === 'extract'
+        ? 'Unpacking '
+        : progress.phase === 'hash'
+          ? 'Indexing '
+          : 'Importing ';
+      if (titleEl) titleEl.textContent = phaseLabel + (progress.fileName || 'game');
+      if (subEl) {
+        subEl.textContent = progress.fileCount > 1
+          ? `File ${progress.fileIndex} of ${progress.fileCount}`
+          : 'Saving locally for instant offline play';
+      }
+      const clamped = Math.max(8, Math.min(100, Number(percent) || 12));
+      if (pctEl) pctEl.textContent = progress.total > 0 ? Math.round(percent) + '%' : '';
+      if (fillEl) fillEl.style.width = clamped + '%';
+    },
+    done(label = 'Imported') {
+      const el = showPill();
+      $('drop')?.classList.remove('is-importing');
+      if (!el) return;
+      el.classList.add('is-done');
+      if ($('rt-import-title')) $('rt-import-title').textContent = 'Ready: ' + label;
+      if ($('rt-import-sub')) $('rt-import-sub').textContent = 'Saved in your local library';
+      if ($('rt-import-pct')) $('rt-import-pct').textContent = '100%';
+      if ($('rt-import-fill')) $('rt-import-fill').style.width = '100%';
+      const now = performance.now();
+      if (now - lastBurstAt > 350) {
+        lastBurstAt = now;
+        triggerSparkleBurst(el, 12);
+      }
+      hideTimer = setTimeout(api.hide, 1900);
+    },
+    hide() {
+      $('drop')?.classList.remove('is-importing');
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+      const el = pill();
+      if (!el) return;
+      el.classList.remove('is-visible', 'is-done');
+      setTimeout(() => {
+        if (!el.classList.contains('is-visible')) el.hidden = true;
+      }, 320);
+    }
+  };
+  window.__retrotitlesImportFx = api;
+})();
+
+(() => {
+  const canvas = $('rt-trail-canvas');
+  const canHoverFine = window.matchMedia?.('(hover: hover) and (pointer: fine)');
+  if (!canvas || !canHoverFine || !canHoverFine.matches) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let rafId = 0;
+  let lastSpawnX = 0;
+  let lastSpawnY = 0;
+  const points = [];
+  const particles = [];
+  const MAX_POINTS = 22;
+  const MAX_PARTICLES = 44;
+  const COLORS = ['rgba(255,255,255,', 'rgba(125,211,252,', 'rgba(96,165,250,', 'rgba(165,180,252,'];
+
+  const resize = () => {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.max(1, Math.round(width * dpr));
+    canvas.height = Math.max(1, Math.round(height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener('resize', resize, { passive: true });
+
+  const drawStar = (x, y, size, alpha, colorPrefix, rot) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = colorPrefix + alpha.toFixed(3) + ')';
+    ctx.beginPath();
+    const inner = size * 0.34;
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? size : inner;
+      const a = (Math.PI * i) / 4;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const render = () => {
+    rafId = 0;
+    if (document.hidden || document.body.classList.contains('rt-game-active') || rtReducedMotion()) {
+      points.length = 0;
+      particles.length = 0;
+      ctx.clearRect(0, 0, width, height);
+      return;
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Decay & draw silky quadratic Bézier ribbon
+    for (let i = points.length - 1; i >= 0; i--) {
+      points[i].life -= 0.055;
+      if (points[i].life <= 0) points.splice(i, 1);
+    }
+
+    if (points.length >= 2) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 1; i < points.length; i++) {
+        const prev = points[i - 1];
+        const curr = points[i];
+        const t = i / points.length;
+        const alpha = Math.max(0, curr.life * t * 0.42);
+        const mx = (prev.x + curr.x) * 0.5;
+        const my = (prev.y + curr.y) * 0.5;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.8, curr.life * t * 5.2);
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.quadraticCurveTo(prev.x, prev.y, mx, my);
+        ctx.lineTo(curr.x, curr.y);
+        ctx.stroke();
+      }
+    }
+
+    // Drift & draw tiny twinkling star dust particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.025;
+      p.vx *= 0.96;
+      p.rot += p.vRot;
+      p.life -= p.decay;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+      drawStar(p.x, p.y, p.size * (0.45 + p.life * 0.7), p.life * 0.85, p.color, p.rot);
+    }
+
+    if (points.length || particles.length) {
+      rafId = requestAnimationFrame(render);
+    }
+  };
+
+  const wake = () => {
+    if (!rafId) rafId = requestAnimationFrame(render);
+  };
+
+  document.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch') return;
+    if (document.hidden || document.body.classList.contains('rt-game-active') || rtReducedMotion()) return;
+    const x = event.clientX;
+    const y = event.clientY;
+    points.push({ x, y, life: 1 });
+    if (points.length > MAX_POINTS) points.shift();
+
+    const dx = x - lastSpawnX;
+    const dy = y - lastSpawnY;
+    if (dx * dx + dy * dy >= 64) {
+      lastSpawnX = x;
+      lastSpawnY = y;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.25 + Math.random() * 0.9;
+      particles.push({
+        x: x + (Math.random() - 0.5) * 6,
+        y: y + (Math.random() - 0.5) * 6,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.35,
+        size: 3.2 + Math.random() * 3.8,
+        rot: Math.random() * Math.PI,
+        vRot: (Math.random() - 0.5) * 0.09,
+        life: 1,
+        decay: 0.032 + Math.random() * 0.025,
+        color: COLORS[Math.floor(Math.random() * COLORS.length)]
+      });
+      if (particles.length > MAX_PARTICLES) particles.shift();
+    }
+    wake();
+  }, { passive: true });
+})();
+

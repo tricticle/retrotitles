@@ -1192,21 +1192,27 @@
    const files=Array.from(event.target.files||[]);event.target.value='';
    if(!files.length)return;
    const skipped=[];
+   const label=files.length===1?files[0].name:files.length+' files';
+   window.__retrotitlesImportFx?.start?.(label);
    status.textContent='Adding '+files.length+' file'+(files.length===1?'':'s')+'…';
    ingestFiles(files,{source:'file-manager',onProgress:window.__retrotitlesIngestProgress,onReplaceDeclined:path=>skipped.push(path)}).then(()=>{
+    window.__retrotitlesImportFx?.done?.(label);
     status.textContent=skipped.length?'Kept existing files where replacement was declined ('+skipped.length+').':'Added '+files.length+' file'+(files.length===1?'':'s')+' locally.';
     msg(skipped.length?'Kept existing files where replacement was declined.':'Added '+files.length+' file'+(files.length===1?'':'s')+' to the unified file view.');
-   }).catch(error=>{status.textContent='Could not add the selected files.';msg('Could not save files: '+error.message,false,'error')});
+   }).catch(error=>{window.__retrotitlesImportFx?.hide?.();status.textContent='Could not add the selected files.';msg('Could not save files: '+error.message,false,'error')});
   };
   $('file-import-folder').onchange=event=>{
    const files=Array.from(event.target.files||[]);event.target.value='';
    if(!files.length)return;
    const skipped=[];
+   const label=files.length+' files';
+   window.__retrotitlesImportFx?.start?.(label);
    status.textContent='Adding '+files.length+' file'+(files.length===1?'':'s')+' from folder…';
    ingestFiles(files,{source:'folder',onProgress:window.__retrotitlesIngestProgress,onReplaceDeclined:path=>skipped.push(path)}).then(()=>{
+    window.__retrotitlesImportFx?.done?.(label);
     status.textContent=skipped.length?'Kept existing files where replacement was declined ('+skipped.length+').':'Added '+files.length+' file'+(files.length===1?'':'s')+' locally.';
     msg(skipped.length?'Kept existing files where replacement was declined.':'Added '+files.length+' file'+(files.length===1?'':'s')+' to the unified file view.');
-   }).catch(error=>{status.textContent='Could not add the selected folder.';msg('Could not save folder files: '+error.message,false,'error')});
+   }).catch(error=>{window.__retrotitlesImportFx?.hide?.();status.textContent='Could not add the selected folder.';msg('Could not save folder files: '+error.message,false,'error')});
   };
   const setDropTarget=(target,active)=>{
    manager.querySelector('.is-drop-target')?.classList.remove('is-drop-target');
