@@ -4692,7 +4692,7 @@ function showStream(controls = true, page = '') {
   customControlsAvailable = controls;
   $('ctl').hidden = !controls;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals');
-  $('stage').style.display = 'block';
+  $('stage').style.display = 'grid';
   document.body.classList.add('rt-game-active');
   setPlayLoading(false);
   activateTab('play');
@@ -4761,7 +4761,7 @@ function show(open) {
   if ($('code')) $('code').value = html.length > 1.5e6 ? '/* Code is large (' + Math.round(html.length / 1e6) + ' MB). */' : html;
   $('ctl').hidden = !customControlsAvailable;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-forms allow-modals' + (open ? ' allow-same-origin' : ''));
-  $('stage').style.display = 'block';
+  $('stage').style.display = 'grid';
   document.body.classList.add('rt-game-active');
   setPlayLoading(false);
   activateTab('play');
@@ -4784,13 +4784,16 @@ function syncPlayTouchButton(active) {
     : touchOnly
       ? 'Touch controls stay enabled in touchscreen-only mode'
       : 'Toggle touch controls');
-  button.textContent = locked
+  const labelText = locked
     ? 'Touch controls locked by gamepad'
     : touchOnly
       ? 'Touch controls stay on'
       : active
         ? 'Hide touch controls'
         : 'Show touch controls';
+  const labelEl = $('play-touch-label');
+  if (labelEl) labelEl.textContent = labelText;
+  else button.textContent = labelText;
 }
 function setTouchControlsActive(active) {
   const locked = touchControlsBlockedByGamepad();
