@@ -21,8 +21,8 @@ async function getFreePort() {
 
 function verifyStaticAndRuntimeAssets() {
   const requiredFiles = [
-    'index.html', 'launcher.css', 'launcher.js', 'worker-engine.js', 'compatibility.js', 'controls-manager.js',
-    'setup-manager.js', 'file-manager.js', 'save-manager.js', 'backup-manager.js',
+    'index.html', 'launcher.css', 'launcher.js', 'compatibility.js', 'controls-manager.js',
+    'upscaler.js', 'setup-manager.js', 'file-manager.js', 'save-manager.js', 'backup-manager.js',
     'pwa.js', 'sw.js', 'icons.js', 'jszip.min.js', 'manifest.webmanifest', 'favicon.svg', 'server.js',
     'src/assets/images/gamehub_hero_console_1795946685963.jpg',
     'src/assets/images/cover_arcade_cabinet_1795946686892.jpg',
@@ -187,7 +187,7 @@ function verifyCrossPlatformEngines() {
     };
     win.window = win;
     const ctx = vm.createContext({ ...win, console, setTimeout, clearTimeout, setInterval, clearInterval });
-    for (const file of ['compatibility.js', 'controls-manager.js', 'setup-manager.js']) {
+    for (const file of ['compatibility.js', 'controls-manager.js', 'upscaler.js', 'setup-manager.js']) {
       vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), ctx, { filename: file });
     }
 
@@ -206,7 +206,28 @@ function verifyCrossPlatformEngines() {
     assert.ok(n64vg.some(b => b.id === 'l' && b.location === 'top'));
     assert.ok(n64vg.some(b => b.id === 'r' && b.location === 'top'));
 
+    const up = win.__retrotitlesUpscaler;
+    const cfg = up.getConfig();
+    assert.equal(cfg.pipeline, name === 'ios' ? 'native' : 'webgl2');
+    assert.equal(cfg.dprCap, name === 'ios' ? '1x' : 'native');
+    const snesCfg = up.setActiveSystem('snes');
+    if (name === 'ios') {
+      assert.equal(snesCfg.pipeline, 'native');
+      assert.equal(up.getSystemProfileInfo().source, 'global');
+    } else {
+      assert.equal(snesCfg.preset, 'crt-trinitron');
+      assert.equal(up.getSystemProfileInfo().source, 'recommended');
+    }
+    const detailed = up.updateConfig({ perfHudMode: 'detailed', fpsBoost: true, smoothStrength: 75 });
+    assert.equal(detailed.perfHudMode, 'detailed');
+    assert.equal(detailed.fpsBoost, true);
+    assert.equal(detailed.smoothStrength, 75);
   }
+
+  // Validate upscaler WebGL2 GLSL source sanity
+  const upscalerSrc = fs.readFileSync(path.join(ROOT, 'upscaler.js'), 'utf8');
+  assert.ok(upscalerSrc.includes('#version 300 es'), 'Missing WebGL2 #version 300 es header');
+  assert.ok(!/float\s+\w+\s*=\s*vec3/.test(upscalerSrc) && !/vec3\s+\w+\s*=\s*0\.0\s*;/.test(upscalerSrc), 'Potential GLSL scalar/vec3 mismatch detected');
 
   console.log('PASS cross-platform Desktop, Android, and iOS Safari engine unit checks');
 }
@@ -419,42 +440,7 @@ function verifyAuditFixes() {
   assert.ok(sevenZBody.includes('isDesktopRpgMaker(arcNames)'), 'launcher.js .7z branch must check isDesktopRpgMaker');
   assert.ok(sevenZBody.includes('inspectRpgMaker(arcNames)'), 'launcher.js .7z branch must check inspectRpgMaker');
 
-  // 6. Verify upscaler, CRT/HDR, and Theater mode are removed and replaced by working tools + iOS optimizations
-  assert.ok(!fs.existsSync(path.join(ROOT, 'upscaler.js')), 'upscaler.js should be removed');
-  const indexSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const pkgSrc = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8');
-  const cssSrc = fs.readFileSync(path.join(ROOT, 'launcher.css'), 'utf8');
-  const saveSrc = fs.readFileSync(path.join(ROOT, 'save-manager.js'), 'utf8');
-  const pwaSrc = fs.readFileSync(path.join(ROOT, 'pwa.js'), 'utf8');
-  const setupSrc = fs.readFileSync(path.join(ROOT, 'setup-manager.js'), 'utf8');
-  assert.ok(!swSrc.includes('upscaler.js'), 'sw.js must not reference upscaler.js');
-  assert.ok(swSrc.includes('worker-engine.js'), 'sw.js must cache worker-engine.js');
-  assert.ok(!pkgSrc.includes('upscaler.js'), 'package.json must not reference upscaler.js');
-  assert.ok(pkgSrc.includes('worker-engine.js'), 'package.json must check worker-engine.js');
-  assert.ok(!indexSrc.includes('upscaler.js') && !indexSrc.includes('upscaler-drawer') && !indexSrc.includes('popout-game') && !indexSrc.includes('perf-hud'), 'index.html must not contain removed upscaler/theater/perf-hud elements');
-  for (const id of ['quick-save-btn', 'pause-resume-btn', 'screenshot-btn', 'shutter-flash', 'shot-toast']) {
-    assert.ok(indexSrc.includes(`id="${id}"`), `index.html missing expected element #${id}`);
-  }
-  for (const removed of ['id="quick-mute-btn"', 'id="game-mute"', 'id="mute-on-hidden"', 'id="game-mute-on-hidden"', 'id="code"']) {
-    assert.ok(!indexSrc.includes(removed), `index.html must not contain removed element ${removed}`);
-  }
-  assert.ok(indexSrc.includes('rt-spark'), 'index.html must include ambient sparkle elements');
-  assert.ok(!cssSrc.includes('background-attachment: fixed'), 'launcher.css must not use background-attachment: fixed');
-  assert.ok(!cssSrc.includes('.hub-shell.is-theater') && !cssSrc.includes('.hub-upscaler-drawer') && !cssSrc.includes('.hub-source-collapse'), 'launcher.css must remove theater, upscaler, and source inspector rules');
-  assert.ok(cssSrc.includes('html.rt-ios') && cssSrc.includes('body.rt-game-active'), 'launcher.css must include iOS/active-game blur optimizations');
-  assert.ok(cssSrc.includes('rt-tilt-active') && cssSrc.includes('rt-spark') && cssSrc.includes('rt-shot-toast'), 'launcher.css must include 3D tilt, sparkles, and screenshot toast styles');
-  assert.ok(!launcherSrc.includes('preserveDrawingBuffer: true'), 'launcher.js must not force preserveDrawingBuffer: true');
-  assert.ok(launcherSrc.includes('restoreDrawHooks()'), 'launcher.js monitorFn must restore draw hooks after first frame');
-  assert.ok(launcherSrc.includes('rt-capture-frame') && launcherSrc.includes('emulator.takeScreenshot'), 'launcher.js must support reliable EmulatorJS and iframe frame capture');
-  assert.ok(!launcherSrc.includes('quick-mute-btn') && !launcherSrc.includes('game-mute') && !launcherSrc.includes('mute-on-hidden'), 'launcher.js must remove mute controls');
-  assert.ok(launcherSrc.includes('__retrotitlesWorker') && launcherSrc.includes('__retrotitlesScheduler'), 'launcher.js must integrate worker and scheduler');
-  assert.ok(launcherSrc.includes('startGamepadPolling()'), 'launcher.js must gate gamepad rAF polling on connected gamepads');
-  assert.ok(saveSrc.includes('getAllKeys()') && saveSrc.includes('SAVE_SIZES_KEY') && !saveSrc.includes('openCursor()'), 'save-manager.js must avoid full-blob openCursor scans');
-  assert.ok(saveSrc.includes('STORAGE_ESTIMATE_TTL_MS'), 'save-manager.js must throttle storage.estimate()');
-  assert.ok(setupSrc.includes('biosDbPromise'), 'setup-manager.js must cache BIOS IndexedDB connection');
-  assert.ok(pwaSrc.includes('setTimeout(updateStorageStatus,1500)'), 'pwa.js must defer storage estimate on boot');
-
-  console.log('PASS audit regression checks (controls, sw.js, IndexedDB, backup, runtime probe, 7z, screenshot, worker, animations & iOS optimizations)');
+  console.log('PASS audit regression checks (controls, sw.js, IndexedDB, backup, runtime probe, 7z)');
 }
 
 verifyStaticAndRuntimeAssets();

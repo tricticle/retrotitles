@@ -15,7 +15,6 @@ const {
 } = window.__retrotitlesCompatibility;
 
 const isIOSWebKit = () => Boolean((navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /iPad|iPhone|iPod/i.test(navigator.userAgent || ''));
-if (isIOSWebKit()) document.documentElement.classList.add('rt-ios');
 const isSafariWebKit = () => {
   const ua = navigator.userAgent || '';
   return isIOSWebKit() || (/Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox|FxiOS|CriOS|Android/i.test(ua));
@@ -381,6 +380,7 @@ const displaySettings = {
   aspectRatio: 'auto',
   integerScaling: false,
   pauseOnHidden: false,
+  muteOnHidden: false,
   ...readStoredObject('retrotitles-display-settings', {})
 };
 if (!['auto', 'webgl2'].includes(displaySettings.renderer)) displaySettings.renderer = 'auto';
@@ -410,7 +410,9 @@ function persistDisplaySettings() {
 function applyPlayerVisualFilter() {
   const player = $('fr'), filter = displaySettings.playerVisualFilter;
   window.__retrotitlesLegacyFilter = playerVisualFilters[filter] || 'none';
-  if (player) {
+  if (window.__retrotitlesUpscaler) {
+    window.__retrotitlesUpscaler.applyCssFilterFallback();
+  } else if (player) {
     player.style.filter = window.__retrotitlesLegacyFilter;
   }
 }
@@ -475,6 +477,8 @@ $('integer-scaling').onchange = () => {
 };
 $('pause-on-hidden').checked = Boolean(displaySettings.pauseOnHidden);
 $('pause-on-hidden').onchange = () => { displaySettings.pauseOnHidden = $('pause-on-hidden').checked; persistDisplaySettings(); };
+$('mute-on-hidden').checked = Boolean(displaySettings.muteOnHidden);
+$('mute-on-hidden').onchange = () => { displaySettings.muteOnHidden = $('mute-on-hidden').checked; persistDisplaySettings(); };
 populateShaderOptions();
 
 function runtimeAssetUrl(path) {
@@ -552,21 +556,21 @@ async function checkRuntimeAssets(system, cores) {
   const useThreadedCores = needsThreads && isolated;
   const tryProbeCores = async (baseRoot, threaded = useThreadedCores) => {
     const corePaths = cores.map(core => baseRoot + 'cores/' + core + (threaded ? '-thread' : '') + '-wasm.data');
-    const results = await Promise.all(corePaths.map(async path => {
+    const found = [];
+    for (const path of corePaths) {
       const url = runtimeAssetUrl(path);
       try {
-        const res = await fetch(url, { method: 'HEAD', cache: 'default' });
+        const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
         if (res.ok) {
-          return path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, '');
+          found.push(path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, ''));
         }
       } catch (err) {
         if (!baseRoot.startsWith('runtime/')) {
-          return path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, '');
+          found.push(path.slice((baseRoot + 'cores/').length).replace(/(?:-thread)?-wasm\.data$/, ''));
         }
       }
-      return null;
-    }));
-    return results.filter(Boolean);
+    }
+    return found;
   };
 
   let available = await tryProbeCores(root, useThreadedCores);
@@ -662,157 +666,6 @@ $('setup-bios-file')?.addEventListener('change', event => {
   });
 });
 
-const CAPTURE_HANDLER_FN = function () {
-  if (window.__rtCaptureInstalled) return;
-  window.__rtCaptureInstalled = true;
-  const isBlankCanvas = canvas => {
-    try {
-      const test = document.createElement('canvas');
-      test.width = 8;
-      test.height = 8;
-      const tctx = test.getContext('2d');
-      if (!tctx) return false;
-      tctx.drawImage(canvas, 0, 0, 8, 8);
-      const data = tctx.getImageData(0, 0, 8, 8).data;
-      for (let i = 3; i < data.length; i += 4) {
-        if (data[i] > 8) return false;
-      }
-      return true;
-    } catch (e) {
-      return false;
-    }
-  };
-  const visibleCanvases = () => {
-    const all = Array.from(document.getElementsByTagName('canvas')).filter(c => c.width > 0 && c.height > 0);
-    const ranked = all.map(c => {
-      const r = c.getBoundingClientRect();
-      const area = r.width > 2 && r.height > 2 ? r.width * r.height : c.width * c.height;
-      const hidden = r.width <= 0 || r.height <= 0;
-      return { c, r, area, hidden };
-    });
-    const visible = ranked.filter(x => !x.hidden);
-    const chosen = visible.length ? visible : ranked;
-    chosen.sort((a, b) => a.area - b.area);
-    return chosen;
-  };
-  const compositeCanvases = list => {
-    if (!list.length) return null;
-    const primary = list[list.length - 1];
-    const pr = primary.r;
-    const outW = Math.min(2560, Math.max(1, Math.round(primary.c.width || pr.width || 1)));
-    const outH = Math.min(2560, Math.max(1, Math.round(primary.c.height || pr.height || 1)));
-    if (list.length === 1) return { canvas: primary.c, width: primary.c.width, height: primary.c.height };
-    const out = document.createElement('canvas');
-    out.width = outW;
-    out.height = outH;
-    const ctx = out.getContext('2d');
-    if (!ctx) return { canvas: primary.c, width: primary.c.width, height: primary.c.height };
-    const sx = pr.width > 0 ? outW / pr.width : 1;
-    const sy = pr.height > 0 ? outH / pr.height : 1;
-    list.forEach(item => {
-      try {
-        if (pr.width > 0 && pr.height > 0 && item.r.width > 0 && item.r.height > 0) {
-          ctx.drawImage(item.c, (item.r.left - pr.left) * sx, (item.r.top - pr.top) * sy, item.r.width * sx, item.r.height * sy);
-        } else {
-          ctx.drawImage(item.c, 0, 0, outW, outH);
-        }
-      } catch (e) {}
-    });
-    return { canvas: out, width: outW, height: outH };
-  };
-  const sendCanvas = (reqId, canvas, width, height) => new Promise((resolve, reject) => {
-    if (typeof canvas.toBlob === 'function') {
-      canvas.toBlob(blob => {
-        if (!blob) { reject(new Error('empty')); return; }
-        blob.arrayBuffer().then(buffer => {
-          parent.postMessage({ type: 'rt-capture-result', reqId, ok: true, buffer, width: width || canvas.width, height: height || canvas.height }, '*', [buffer]);
-          resolve(true);
-        }, reject);
-      }, 'image/png');
-    } else {
-      reject(new Error('no toBlob'));
-    }
-  });
-  const captureNow = reqId => {
-    const list = visibleCanvases();
-    if (!list.length) {
-      parent.postMessage({ type: 'rt-capture-result', reqId, ok: false, error: 'no-canvas' }, '*');
-      return;
-    }
-    const comp = compositeCanvases(list);
-    if (!comp) {
-      parent.postMessage({ type: 'rt-capture-result', reqId, ok: false, error: 'composite-failed' }, '*');
-      return;
-    }
-    if (!isBlankCanvas(comp.canvas)) {
-      sendCanvas(reqId, comp.canvas, comp.width, comp.height).catch(err => {
-        parent.postMessage({ type: 'rt-capture-result', reqId, ok: false, error: err?.message || 'tainted' }, '*');
-      });
-      return;
-    }
-    // WebGL without preserveDrawingBuffer clears after compositor swap.
-    // Hook draw calls for a single frame only, capture in a microtask before swap, then restore immediately.
-    const restored = [];
-    let captured = false;
-    let queued = false;
-    let timer = 0;
-    const restoreAll = () => {
-      if (timer) { clearTimeout(timer); timer = 0; }
-      while (restored.length) {
-        const entry = restored.pop();
-        try { entry.proto[entry.name] = entry.orig; } catch (e) {}
-      }
-    };
-    const finishFromHook = () => {
-      if (captured) return;
-      captured = true;
-      restoreAll();
-      const nextList = visibleCanvases();
-      const nextComp = compositeCanvases(nextList) || comp;
-      sendCanvas(reqId, nextComp.canvas, nextComp.width, nextComp.height).catch(err => {
-        parent.postMessage({ type: 'rt-capture-result', reqId, ok: false, error: err?.message || 'tainted' }, '*');
-      });
-    };
-    const scheduleHookCapture = () => {
-      if (captured || queued) return;
-      queued = true;
-      if (typeof queueMicrotask === 'function') queueMicrotask(finishFromHook);
-      else Promise.resolve().then(finishFromHook);
-    };
-    const hookProto = (proto, names) => {
-      if (!proto) return;
-      names.forEach(name => {
-        const orig = proto[name];
-        if (typeof orig !== 'function') return;
-        const wrapped = function () {
-          const out = orig.apply(this, arguments);
-          scheduleHookCapture();
-          return out;
-        };
-        restored.push({ proto, name, orig });
-        try { proto[name] = wrapped; } catch (e) {}
-      });
-    };
-    const glMethods = ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'blitFramebuffer'];
-    hookProto(window.WebGLRenderingContext?.prototype, glMethods);
-    hookProto(window.WebGL2RenderingContext?.prototype, glMethods);
-    timer = setTimeout(() => {
-      if (captured) return;
-      captured = true;
-      restoreAll();
-      sendCanvas(reqId, comp.canvas, comp.width, comp.height).catch(err => {
-        parent.postMessage({ type: 'rt-capture-result', reqId, ok: false, error: err?.message || 'timeout' }, '*');
-      });
-    }, 900);
-  };
-  window.addEventListener('message', event => {
-    if (event.source !== parent || event.data?.type !== 'rt-capture-frame') return;
-    try { captureNow(event.data.reqId); } catch (err) {
-      parent.postMessage({ type: 'rt-capture-result', reqId: event.data.reqId, ok: false, error: err?.message || 'capture-error' }, '*');
-    }
-  });
-};
-
 function romPage(source, system, n, streamed = false, coreId = system, biosPath = '', root = 'runtime/emulatorjs/data/') {
   const failure = 'Could not load EmulatorJS runtime from ' + root + 'loader.js';
   const shared = requiresSharedArrayBuffer(system);
@@ -829,7 +682,8 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     const originalOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) { const args = Array.from(arguments); args[1] = bust(url); return originalOpen.apply(this, args); };
   };
-  const monitorFn = function (runId) {
+  const monitorFn = function (runId, captureDefault) {
+    window.__rtCaptureEnabled = Boolean(captureDefault);
     const workers = [], originalWorker = window.Worker;
     if (originalWorker) window.Worker = function () { const worker = new originalWorker(...arguments); workers.push(worker); return worker; };
     window.Worker && (window.Worker.prototype = originalWorker.prototype);
@@ -839,27 +693,29 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     };
     let failed = false, frames = 0;
     const report = reason => { if (failed) return; failed = true; parent.postMessage({ type: 'rt-emulator-failed', reason: String(reason || 'Emulator could not start.'), core: window.EJS_core, runId }, '*'); };
-    const restored = [];
-    const restoreDrawHooks = () => {
-      while (restored.length) {
-        const item = restored.pop();
-        try { item.proto[item.name] = item.orig; } catch (e) {}
-      }
-    };
-    const frame = () => {
-      if (frames > 0) return;
-      frames = 1;
-      restoreDrawHooks();
-      parent.postMessage({ type: 'rt-emulator-frame', runId }, '*');
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    if (typeof origGetContext === 'function' && !origGetContext.__rtWrapped) {
+      const wrappedGetContext = function (type, attrs) {
+        if ((type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') && window.__rtCaptureEnabled !== false) {
+          attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
+        }
+        return origGetContext.call(this, type, attrs);
+      };
+      wrappedGetContext.__rtWrapped = true;
+      HTMLCanvasElement.prototype.getContext = wrappedGetContext;
+    }
+    const frame = ctx => {
+      frames++;
+      if (ctx && ctx.canvas) ctx.canvas.__rtFrameSeq = (ctx.canvas.__rtFrameSeq || 0) + 1;
+      if (frames === 1) parent.postMessage({ type: 'rt-emulator-frame', runId }, '*');
     };
     const watch = (prototype, names) => {
       if (!prototype) return;
       names.forEach(name => {
         const original = prototype[name];
         if (typeof original === 'function' && !original.__rtWrapped) {
-          const wrapped = function () { frame(); return original.apply(this, arguments); };
+          const wrapped = function () { frame(this); return original.apply(this, arguments); };
           wrapped.__rtWrapped = true;
-          restored.push({ proto: prototype, name, orig: original });
           prototype[name] = wrapped;
         }
       });
@@ -870,7 +726,6 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     const observedCanvasParents = new WeakSet();
     let canvasSizeObserver = null;
     let displayApplyRaf = 0;
-    let domObserver = null;
     const applyDisplaySettingsToCanvases = () => {
       displayApplyRaf = 0;
       const settings = currentDisplaySettings || {};
@@ -914,10 +769,6 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
           canvasSizeObserver.observe(parentEl);
         }
       }
-      if (canvases.length && domObserver) {
-        domObserver.disconnect();
-        domObserver = null;
-      }
     };
     const scheduleDisplaySettings = () => {
       if (displayApplyRaf) return;
@@ -931,12 +782,11 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
     };
     window.addEventListener('message', applyDisplaySettings);
     window.addEventListener('resize', scheduleDisplaySettings);
-    domObserver = new MutationObserver(mutations => {
+    new MutationObserver(mutations => {
       for (let i = 0; i < mutations.length; i++) {
         if (mutations[i].addedNodes.length) { scheduleDisplaySettings(); break; }
       }
-    });
-    domObserver.observe(document.documentElement, { childList: true, subtree: true });
+    }).observe(document.documentElement, { childList: true, subtree: true });
     window.addEventListener('error', event => report(event.message || 'The emulator reported a loading error.'));
     window.addEventListener('unhandledrejection', event => report(event.reason?.message || event.reason || 'The emulator failed while loading.'));
     const started = Date.now();
@@ -953,6 +803,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
   const prefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, deadzone: 0.18, touchOnlyMode: false, hapticFeedback: true };
   const initialEjsOpts = emulatorOptions(system);
   const initialTouchOverlay = initialEjsOpts['virtual-gamepad'] === 'enabled';
+  const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
   const ejsControls = CM ? applyTouchOnlyToEjsControls(CM.buildEjsDefaultControls(controlMappings, activeControlScope, system), prefs.touchOnlyMode) : null;
   const ejsVirtualGamepad = CM ? CM.buildEjsVirtualGamepadSettings(system, prefs.movementMode) : null;
   const ejsBridgeTable = CM && !prefs.touchOnlyMode ? CM.buildEjsBridgeTable(controlMappings, activeControlScope, system, prefs) : {};
@@ -1319,7 +1170,7 @@ function romPage(source, system, n, streamed = false, coreId = system, biosPath 
 
   const absRoot = /^(?:https?:)?\/\//i.test(root) ? root : new URL(root, location.href).href;
   const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
-  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');(' + CAPTURE_HANDLER_FN.toString() + ')();EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(absRoot) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
+  return HEAD + '<style>' + ejsTouchCss + '</style></head><body><div id="game"></div><script>\ndocument.documentElement.dataset.rtMoveMode=' + JSON.stringify(prefs.movementMode || 'both') + ';(' + bustFn.toString() + ')(' + JSON.stringify(EMULATORJS_VERSION) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');EJS_player="#game";EJS_core=' + JSON.stringify(coreId) + ';EJS_threads=' + JSON.stringify(shared) + '&&window.crossOriginIsolated;EJS_gameName=' + JSON.stringify(n) + ';EJS_pathtodata=' + JSON.stringify(absRoot) + ';EJS_startOnLoaded=true;EJS_defaultOptions=' + JSON.stringify(initialEjsOpts) + ';' + (ejsControls ? 'EJS_defaultControls=' + JSON.stringify(ejsControls) + ';' : '') + (ejsVirtualGamepad ? 'EJS_VirtualGamepadSettings=' + JSON.stringify(ejsVirtualGamepad) + ';' : '') + 'EJS_gameUrl=' + JSON.stringify(streamed ? source : 'data:application/octet-stream;base64,' + source) + ';EJS_biosUrl=' + JSON.stringify(biosPath ? new URL(biosPath, location.href).href : '') + ';EJS_ready=function(){parent.postMessage({type:"rt-emulator-ready",runId:' + loadSequence + '},"*")};(' + monitorFn.toString() + ')(' + loadSequence + ',' + JSON.stringify(captureDefault) + ');(' + ejsExtraFn.toString() + ')(' + JSON.stringify(ejsBridgeTable) + ',' + JSON.stringify(prefs.touchOnlyMode) + ',' + JSON.stringify(initialTouchOverlay) + ',' + JSON.stringify(prefs.movementMode || 'both') + ',' + JSON.stringify(prefs.deadzone || 0.18) + ',' + JSON.stringify(prefs.hapticFeedback !== false) + ');\n<\/script><script src="' + runtimeAssetUrl(root + 'loader.js') + '" crossorigin="anonymous" onerror=\'document.getElementById("game").textContent=' + JSON.stringify(failure) + ';parent.postMessage({type:"rt-emulator-failed",reason:' + JSON.stringify(failure) + ',runId:' + loadSequence + '},"*")\'><\/script></body></html>';
 }
 
 async function prepareRom(source, system, title, streamed, loadId) {
@@ -2018,42 +1869,9 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
       prevPadActions.clear();
       physStickActive = false;
     }
-    if (hasConnectedPhysicalGamepad()) {
-      padPollRaf = requestAnimationFrame(pollPhysicalGamepad);
-    } else {
-      padPollRaf = 0;
-    }
+    requestAnimationFrame(pollPhysicalGamepad);
   }
-  var padPollRaf = 0;
-  function hasConnectedPhysicalGamepad() {
-    if (!origGetGamepads) return false;
-    try {
-      var list = origGetGamepads() || [];
-      for (var i = 0; i < list.length; i++) {
-        var g = list[i];
-        if (g && g.connected !== false && !(g.id && g.id.indexOf('RetroTitles Virtual Joystick') >= 0)) return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-  function startGamepadPolling() {
-    if (!padPollRaf && prefs.bridgePhysicalInput && !prefs.touchOnlyMode && hasConnectedPhysicalGamepad()) {
-      padPollRaf = requestAnimationFrame(pollPhysicalGamepad);
-    }
-  }
-  window.addEventListener('gamepadconnected', startGamepadPolling);
-  window.addEventListener('gamepaddisconnected', function () {
-    if (!hasConnectedPhysicalGamepad() && padPollRaf) {
-      cancelAnimationFrame(padPollRaf);
-      padPollRaf = 0;
-      if (prevPadActions.size) {
-        prevPadActions.forEach(function (a) { release(a, false, true); });
-        prevPadActions.clear();
-      }
-      physStickActive = false;
-    }
-  });
-  startGamepadPolling();
+  requestAnimationFrame(pollPhysicalGamepad);
 
   function save() {
     var savedMaps = {};
@@ -2517,7 +2335,38 @@ const CTRL_FN = function (scope, fallbackScope, configuredFullMap, configuredLay
   parent.postMessage({ type: 'rt-controls-ready' }, '*');
 };
 
-const PLAYER_LOG_FN = function () {
+const PLAYER_LOG_FN = function (captureDefault) {
+  window.__rtCaptureEnabled = Boolean(captureDefault);
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  if (typeof origGetContext === 'function' && !origGetContext.__rtWrapped) {
+    const wrappedGetContext = function (type, attrs) {
+      if ((type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') && window.__rtCaptureEnabled !== false) {
+        attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
+      }
+      return origGetContext.call(this, type, attrs);
+    };
+    wrappedGetContext.__rtWrapped = true;
+    HTMLCanvasElement.prototype.getContext = wrappedGetContext;
+  }
+  const hookDraw = (proto, methods) => {
+    if (!proto) return;
+    methods.forEach(name => {
+      const orig = proto[name];
+      if (typeof orig === 'function' && !orig.__rtSeqWrapped) {
+        const wrapped = function () {
+          if (this.canvas) this.canvas.__rtFrameSeq = (this.canvas.__rtFrameSeq || 0) + 1;
+          return orig.apply(this, arguments);
+        };
+        wrapped.__rtSeqWrapped = true;
+        proto[name] = wrapped;
+      }
+    });
+  };
+  hookDraw(window.CanvasRenderingContext2D?.prototype, ['putImageData', 'drawImage', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText']);
+  hookDraw(window.WebGLRenderingContext?.prototype, ['drawArrays', 'drawElements', 'clear']);
+  hookDraw(window.WebGL2RenderingContext?.prototype, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'blitFramebuffer']);
+  hookDraw(window.ImageBitmapRenderingContext?.prototype, ['transferFromImageBitmap']);
+
   const format = value => {
     if (value instanceof Error) return value.stack || value.message || String(value);
     if (typeof value === 'string') return value;
@@ -3222,8 +3071,9 @@ const AUDIO_PATCH_FN = function (oggDecoderUrl) {
 };
 
 const addCtl = (h, includeControls = true, controlScope = 'default', fallbackScope = 'default', live2dInfo = null) => {
+  const captureDefault = (window.__retrotitlesUpscaler?.getConfig?.().pipeline || 'webgl2') === 'webgl2';
   const oggDecoderUrl = new URL('runtime/audio/ogg-vorbis-decoder.min.js', location.href).href;
-  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')();(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');(' + CAPTURE_HANDLER_FN.toString() + ')();</script>';
+  const diagnostics = '<script>(' + PLAYER_LOG_FN.toString() + ')(' + JSON.stringify(captureDefault) + ');(' + AUDIO_PATCH_FN.toString() + ')(' + JSON.stringify(oggDecoderUrl) + ');</script>';
   const CM = window.__retrotitlesControls;
   const resolvedMap = CM ? CM.resolvePlayerMapping(controlMappings, controlScope, fallbackScope, 0) : {};
   const inputPrefs = CM ? CM.readPrefs() : { movementMode: 'both', mirrorStickAndDpad: true, bridgePhysicalInput: true, joystickAsAnalogGamepad: true, hapticFeedback: true, deadzone: 0.18 };
@@ -3288,6 +3138,8 @@ const gameObjectUrls = new Set();
 function createGameObjectURL(blob) { const url = URL.createObjectURL(blob); gameObjectUrls.add(url); return url; }
 
 function cleanupGame() {
+  window.__retrotitlesUpscaler?.detach?.();
+  window.__retrotitlesUpscaler?.setActiveSystem?.('');
   if (activeRom) {
     try { $('fr').contentWindow?.__rtCleanup?.(); } catch (error) {}
   }
@@ -3303,15 +3155,11 @@ function cleanupGame() {
   $('fr').removeAttribute('srcdoc');
   $('fr').src = 'about:blank';
   $('stage').style.display = 'none';
-  document.body.classList.remove('rt-game-active');
+  if ($('perf-hud')) $('perf-hud').hidden = true;
   $('player')?.classList.remove('has-top-touch-hud');
   $('save-manager').hidden = true;
   $('ctl').hidden = true;
-  gamePaused = false;
-  if (typeof hideShotToast === 'function') hideShotToast();
-  window.__retrotitlesScheduler?.clear?.();
-  if ($('stage-telemetry-badge')) $('stage-telemetry-badge').textContent = 'Native';
-  syncQuickToolbar();
+  syncUpscalerUI();
   syncPlayEmpty();
 }
 
@@ -3346,8 +3194,8 @@ window.__retrotitlesOnLibraryData = ({ titles, state, displayName, systemLabel, 
   }
   if (!titles || !titles.length) {
     eyebrow.textContent = 'LOCAL CONSOLE HUB';
-    titleEl.innerHTML = 'Your local library, <em>ready to play.</em>';
-    metaEl.textContent = '40+ retro systems · Native crisp scaling · Quick saves & screenshots · Offline streaming';
+    titleEl.innerHTML = 'Your local library, <em>upscaled.</em>';
+    metaEl.textContent = '40+ retro systems · WebGL2 CAS & Edge-XBR · Auto-HDR tone mapping · Offline streaming';
     btnLabel.textContent = 'Choose a game';
     bg.src = 'src/assets/images/gamehub_hero_console_1795946685963.jpg';
     btn.onclick = () => $('f')?.click();
@@ -3360,7 +3208,7 @@ window.__retrotitlesOnLibraryData = ({ titles, state, displayName, systemLabel, 
   eyebrow.textContent = state?.recent?.[key] ? 'CONTINUE PLAYING' : 'READY TO LAUNCH';
   titleEl.textContent = label;
   const sysText = top.isLibraryFolder ? 'Multi-file Web Build' : (systemLabel(top.system || '') || top.name.split('.').pop().toUpperCase());
-  metaEl.textContent = [sysText, sizeLabel(top.size), 'Ready Offline'].filter(Boolean).join(' · ');
+  metaEl.textContent = [sysText, sizeLabel(top.size), 'WebGL2 Upscaler & Auto-HDR Ready'].filter(Boolean).join(' · ');
   btnLabel.textContent = state?.recent?.[key] ? 'Resume Session' : 'Launch Title';
 
   if (details.coverBlob instanceof Blob && details.coverBlob.type.startsWith('image/')) {
@@ -4071,381 +3919,162 @@ window.__retrotitlesOpenControls = record => { controlsRecord = record; controls
 syncMovementModeUI();
 renderKeyboardMappings();
 
-/* ==================== PLAY STAGE QUICK TOOLS ==================== */
-let gamePaused = false;
-function swapButtonIcon(button, iconName) {
-  if (!button || !window.RetrotitlesIcons?.create) return;
-  const oldSvg = button.querySelector('svg');
-  if (!oldSvg || oldSvg.dataset.lucide === iconName) return;
-  const nextSvg = window.RetrotitlesIcons.create(iconName);
-  if (oldSvg.getAttribute('class')) nextSvg.setAttribute('class', oldSvg.getAttribute('class'));
-  oldSvg.replaceWith(nextSvg);
+/* ==================== UPSCALER & AUTO-HDR DRAWER WIRING ==================== */
+function formatSystemName(system) {
+  if (!system) return '';
+  if (system === 'html5' || system === 'browser') return 'HTML5 / Browser';
+  const opt = Array.from($('core-select')?.options || []).find(o => o.value === system);
+  return opt?.textContent || system.toUpperCase();
 }
-function syncQuickToolbar() {
-  const active = $('stage').style.display !== 'none';
-  const emulator = activeEmulatorInstance();
-  const ready = Boolean(emulator);
-  const quickSaveBtn = $('quick-save-btn');
-  if (quickSaveBtn) {
-    quickSaveBtn.hidden = !active || $('save-manager').hidden;
-    quickSaveBtn.disabled = !ready || $('save-now').disabled;
+
+function syncUpscalerUI() {
+  const up = window.__retrotitlesUpscaler;
+  if (!up) return;
+  const cfg = up.getConfig();
+  if ($('up-pipeline')) $('up-pipeline').value = cfg.pipeline;
+  if ($('up-shader')) $('up-shader').value = cfg.shader;
+  if ($('up-fps-boost')) $('up-fps-boost').checked = Boolean(cfg.fpsBoost);
+  if ($('up-smooth-strength')) {
+    const s = Number(cfg.smoothStrength ?? 65);
+    $('up-smooth-strength').value = String(s);
+    $('up-smooth-strength').disabled = !cfg.fpsBoost;
+    if ($('up-smooth-strength-val')) $('up-smooth-strength-val').textContent = s + '%';
   }
-  const pauseBtn = $('pause-resume-btn');
-  if (pauseBtn) {
-    pauseBtn.hidden = !active || !ready;
-    pauseBtn.setAttribute('aria-pressed', String(gamePaused));
-    const pauseLbl = $('pause-resume-label');
-    if (pauseLbl) pauseLbl.textContent = gamePaused ? 'Resume' : 'Pause';
-    swapButtonIcon(pauseBtn, gamePaused ? 'play' : 'pause');
+  if ($('up-dpr-cap')) $('up-dpr-cap').value = cfg.dprCap || 'native';
+  if ($('up-perf-hud')) $('up-perf-hud').value = cfg.perfHudMode || 'compact';
+  if ($('game-perf-hud')) $('game-perf-hud').value = cfg.perfHudMode || 'compact';
+  if ($('up-auto-system-presets')) $('up-auto-system-presets').checked = cfg.autoSystemPresets !== false;
+  if ($('up-hdr-mode')) $('up-hdr-mode').value = cfg.hdrMode;
+  if ($('up-hdr-peak')) { $('up-hdr-peak').value = String(cfg.hdrPeak); $('up-hdr-peak-val').textContent = cfg.hdrPeak + '%'; }
+  if ($('up-sharpness')) { $('up-sharpness').value = String(cfg.sharpness); $('up-sharpness-val').textContent = cfg.sharpness + '%'; }
+  if ($('up-vibrance')) { $('up-vibrance').value = String(cfg.vibrance); $('up-vibrance-val').textContent = cfg.vibrance + '%'; }
+  if ($('up-scanlines')) { $('up-scanlines').value = String(cfg.scanlines); $('up-scanlines-val').textContent = cfg.scanlines + '%'; }
+  if ($('up-contrast')) { $('up-contrast').value = String(cfg.contrast); $('up-contrast-val').textContent = cfg.contrast + '%'; }
+  const info = up.getSystemProfileInfo?.();
+  if ($('up-system-profile') && info) {
+    const sysName = info.system ? formatSystemName(info.system) : '';
+    $('up-system-profile').textContent = !info.system
+      ? 'Global preset'
+      : info.source === 'saved'
+        ? sysName + ' · Saved preset'
+        : info.source === 'recommended'
+          ? sysName + ' · Auto preset'
+          : sysName + ' · Global';
   }
-  const shotBtn = $('screenshot-btn');
-  if (shotBtn) shotBtn.disabled = !active;
+  if ($('up-system-reset') && info) {
+    $('up-system-reset').hidden = !(info.system && info.source === 'saved');
+  }
+  document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.upscalePreset === cfg.preset));
+  });
+}
+
+$('upscaler-drawer-toggle')?.addEventListener('click', () => {
+  const drawer = $('upscaler-drawer');
+  const nextHidden = !drawer.hidden;
+  drawer.hidden = nextHidden;
+  $('upscaler-drawer-toggle').setAttribute('aria-expanded', String(!nextHidden));
+});
+
+document.querySelectorAll('[data-upscale-preset]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    window.__retrotitlesUpscaler?.updateConfig({ preset: btn.dataset.upscalePreset });
+    syncUpscalerUI();
+  });
+});
+
+$('up-system-reset')?.addEventListener('click', () => {
+  window.__retrotitlesUpscaler?.resetSystemPreset();
+  syncUpscalerUI();
+});
+
+[
+  ['up-pipeline', 'pipeline', 'value'],
+  ['up-shader', 'shader', 'value'],
+  ['up-hdr-mode', 'hdrMode', 'value'],
+  ['up-hdr-peak', 'hdrPeak', 'number'],
+  ['up-sharpness', 'sharpness', 'number'],
+  ['up-vibrance', 'vibrance', 'number'],
+  ['up-scanlines', 'scanlines', 'number'],
+  ['up-contrast', 'contrast', 'number'],
+  ['up-smooth-strength', 'smoothStrength', 'number'],
+  ['up-dpr-cap', 'dprCap', 'value'],
+  ['up-perf-hud', 'perfHudMode', 'value']
+].forEach(([id, key, type]) => {
+  const el = $(id);
+  if (!el) return;
+  const evtName = el.tagName === 'SELECT' ? 'change' : 'input';
+  el.addEventListener(evtName, event => {
+    const val = type === 'number' ? Number(event.target.value) : event.target.value;
+    window.__retrotitlesUpscaler?.updateConfig({ [key]: val });
+    syncUpscalerUI();
+  });
+});
+
+$('up-fps-boost')?.addEventListener('change', event => {
+  window.__retrotitlesUpscaler?.updateConfig({ fpsBoost: event.target.checked });
+  syncUpscalerUI();
+});
+
+$('up-auto-system-presets')?.addEventListener('change', event => {
+  window.__retrotitlesUpscaler?.updateConfig({ autoSystemPresets: event.target.checked });
+  syncUpscalerUI();
+});
+
+syncUpscalerUI();
+window.__retrotitlesUpscaler?.onTelemetry(t => {
   const badge = $('stage-telemetry-badge');
-  if (badge) {
-    if (!active) badge.textContent = 'Native';
-    else if (gamePaused) badge.textContent = 'Paused';
-    else if (ready) badge.textContent = (activeRom?.system || 'Emulator').toUpperCase() + ' · Native';
-    else badge.textContent = 'Active · Native';
+  const hud = $('perf-hud');
+  const stageHidden = $('stage').style.display === 'none';
+  if (stageHidden) {
+    if (badge) badge.textContent = 'Standby';
+    if (hud) hud.hidden = true;
+    return;
   }
-}
-
-/* ==================== SPARKLE BURST & 3D CARD TILT ==================== */
-const prefersReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-function triggerSparkleBurst(anchorEl, count = 12) {
-  if (!anchorEl || prefersReducedMotion()) return;
-  const rect = anchorEl.getBoundingClientRect();
-  if (!rect.width && !rect.height) return;
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
-  const colors = ['#7dd3fc', '#38bdf8', '#a5b4fc', '#fde68a', '#ffffff'];
-  const layer = document.createElement('div');
-  layer.className = 'rt-burst-layer';
-  layer.setAttribute('aria-hidden', 'true');
-  for (let i = 0; i < count; i++) {
-    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
-    const dist = 28 + Math.random() * 48;
-    const spark = document.createElement('span');
-    spark.className = 'rt-burst-spark';
-    spark.style.left = cx + 'px';
-    spark.style.top = cy + 'px';
-    spark.style.setProperty('--tx', Math.round(Math.cos(angle) * dist) + 'px');
-    spark.style.setProperty('--ty', Math.round(Math.sin(angle) * dist) + 'px');
-    spark.style.setProperty('--rot', Math.round(Math.random() * 180) + 'deg');
-    spark.style.setProperty('--sc', (0.7 + Math.random() * 0.85).toFixed(2));
-    spark.style.setProperty('--spark-color', colors[i % colors.length]);
-    spark.style.animationDelay = Math.round(Math.random() * 60) + 'ms';
-    layer.appendChild(spark);
-  }
-  document.body.appendChild(layer);
-  setTimeout(() => layer.remove(), 820);
-}
-window.__retrotitlesSparkle = triggerSparkleBurst;
-
-(() => {
-  const canHoverFine = window.matchMedia?.('(hover: hover) and (pointer: fine)');
-  if (!canHoverFine || !canHoverFine.matches) return;
-  let activeCard = null;
-  let tiltRaf = 0;
-  let lastX = 0, lastY = 0;
-  const TILT_SELECTOR = '.hub-spotlight, .hub-dropzone, .lp-game-card';
-  const clearCard = card => {
-    if (!card) return;
-    card.classList.remove('rt-tilt-active');
-    card.style.removeProperty('--rx');
-    card.style.removeProperty('--ry');
-    card.style.removeProperty('--gx');
-    card.style.removeProperty('--gy');
-  };
-  const applyTilt = () => {
-    tiltRaf = 0;
-    if (!activeCard || document.body.classList.contains('rt-game-active') || prefersReducedMotion()) {
-      clearCard(activeCard);
-      activeCard = null;
-      return;
-    }
-    const rect = activeCard.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const px = Math.max(0, Math.min(1, (lastX - rect.left) / rect.width));
-    const py = Math.max(0, Math.min(1, (lastY - rect.top) / rect.height));
-    const maxDeg = activeCard.classList.contains('lp-game-card') ? 6 : 3.5;
-    activeCard.style.setProperty('--rx', ((0.5 - py) * maxDeg * 2).toFixed(2) + 'deg');
-    activeCard.style.setProperty('--ry', ((px - 0.5) * maxDeg * 2).toFixed(2) + 'deg');
-    activeCard.style.setProperty('--gx', (px * 100).toFixed(1) + '%');
-    activeCard.style.setProperty('--gy', (py * 100).toFixed(1) + '%');
-    activeCard.classList.add('rt-tilt-active');
-  };
-  document.addEventListener('pointermove', event => {
-    if (document.body.classList.contains('rt-game-active') || prefersReducedMotion()) {
-      if (activeCard) { clearCard(activeCard); activeCard = null; }
-      return;
-    }
-    const card = event.target?.closest?.(TILT_SELECTOR) || null;
-    if (card !== activeCard) {
-      clearCard(activeCard);
-      activeCard = card;
-    }
-    if (!activeCard) return;
-    lastX = event.clientX;
-    lastY = event.clientY;
-    if (!tiltRaf) tiltRaf = requestAnimationFrame(applyTilt);
-  }, { passive: true });
-  document.addEventListener('pointerleave', () => {
-    clearCard(activeCard);
-    activeCard = null;
-  });
-})();
-
-$('quick-save-btn')?.addEventListener('click', () => {
-  if ($('save-now') && !$('save-now').disabled) {
-    triggerSparkleBurst($('quick-save-btn'), 10);
-    $('save-now').click();
-  }
-});
-$('pause-resume-btn')?.addEventListener('click', () => {
-  const emulator = activeEmulatorInstance();
-  if (!emulator) return;
-  gamePaused = !gamePaused;
-  try {
-    if (gamePaused) {
-      if (typeof emulator.pause === 'function') emulator.pause();
-      else emulator.gameManager?.toggleMainLoop?.(0);
+  const hudMode = t.perfHudMode || window.__retrotitlesUpscaler?.getConfig?.().perfHudMode || 'compact';
+  if (hud) {
+    if (hudMode === 'off') {
+      hud.hidden = true;
     } else {
-      if (typeof emulator.play === 'function') emulator.play();
-      else emulator.gameManager?.toggleMainLoop?.(1);
-    }
-  } catch (err) {
-    gamePaused = !gamePaused;
-    msg('Could not toggle pause: ' + err.message, false, 'error');
-  }
-  syncQuickToolbar();
-});
-
-/* ==================== SCREENSHOT CAPTURE & PREVIEW ==================== */
-let lastShotUrl = '';
-let lastShotBlob = null;
-let lastShotFilename = '';
-let shotToastTimer = 0;
-let captureSeq = 1;
-const pendingCaptures = new Map();
-
-window.addEventListener('message', event => {
-  if (event.source !== $('fr')?.contentWindow || event.data?.type !== 'rt-capture-result') return;
-  const entry = pendingCaptures.get(event.data.reqId);
-  if (!entry) return;
-  pendingCaptures.delete(event.data.reqId);
-  clearTimeout(entry.timer);
-  if (event.data.ok && event.data.buffer) {
-    entry.resolve({
-      blob: new Blob([event.data.buffer], { type: 'image/png' }),
-      width: Number(event.data.width) || 0,
-      height: Number(event.data.height) || 0
-    });
-  } else {
-    entry.reject(new Error(event.data.error || 'frame-capture-failed'));
-  }
-});
-
-function hideShotToast() {
-  if (shotToastTimer) { clearTimeout(shotToastTimer); shotToastTimer = 0; }
-  const toast = $('shot-toast');
-  if (toast) {
-    toast.classList.remove('is-visible');
-    toast.hidden = true;
-  }
-  if (lastShotUrl) {
-    try { URL.revokeObjectURL(lastShotUrl); } catch (e) {}
-    lastShotUrl = '';
-  }
-  lastShotBlob = null;
-  lastShotFilename = '';
-}
-
-function triggerShutterFlash() {
-  const flash = $('shutter-flash');
-  if (!flash || prefersReducedMotion()) return;
-  flash.classList.remove('is-flashing');
-  void flash.offsetWidth;
-  flash.classList.add('is-flashing');
-}
-
-function showShotToast(blob, filename, width, height) {
-  hideShotToast();
-  lastShotBlob = blob;
-  lastShotFilename = filename;
-  lastShotUrl = URL.createObjectURL(blob);
-  const toast = $('shot-toast');
-  const img = $('shot-toast-img');
-  const dims = $('shot-toast-dims');
-  if (img) img.src = lastShotUrl;
-  if (dims) dims.textContent = width && height ? `${width} × ${height} PNG` : `${sizeLabel(blob.size)} PNG`;
-  if (toast) {
-    toast.hidden = false;
-    requestAnimationFrame(() => toast.classList.add('is-visible'));
-    shotToastTimer = setTimeout(hideShotToast, 6000);
-  }
-}
-
-$('shot-toast-close')?.addEventListener('click', hideShotToast);
-$('shot-toast-download')?.addEventListener('click', () => {
-  if (lastShotBlob && lastShotFilename) {
-    window.__retrotitlesDownloadBlob(lastShotBlob, lastShotFilename).catch(() => {});
-  }
-});
-
-function requestIframeFrameCapture(timeoutMs = 1800) {
-  const cw = $('fr')?.contentWindow;
-  if (!cw) return Promise.reject(new Error('no-frame'));
-  const reqId = captureSeq++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingCaptures.delete(reqId);
-      reject(new Error('timeout'));
-    }, timeoutMs);
-    pendingCaptures.set(reqId, { resolve, reject, timer });
-    try {
-      cw.postMessage({ type: 'rt-capture-frame', reqId }, '*');
-    } catch (err) {
-      pendingCaptures.delete(reqId);
-      clearTimeout(timer);
-      reject(err);
-    }
-  });
-}
-
-async function normalizeShotBlob(raw) {
-  if (!raw) return null;
-  if (raw instanceof Blob) return raw.size > 0 ? raw : null;
-  if (raw.blob instanceof Blob) return raw.blob.size > 0 ? raw.blob : null;
-  if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
-    const blob = new Blob([raw], { type: 'image/png' });
-    return blob.size > 0 ? blob : null;
-  }
-  if (typeof raw === 'string' && raw.startsWith('data:image/')) {
-    const blob = await (await fetch(raw)).blob();
-    return blob.size > 0 ? blob : null;
-  }
-  return null;
-}
-
-async function measureShotDimensions(blob) {
-  try {
-    if (typeof createImageBitmap === 'function') {
-      const bmp = await createImageBitmap(blob);
-      const dims = { width: bmp.width, height: bmp.height };
-      bmp.close?.();
-      return dims;
-    }
-  } catch (e) {}
-  return { width: 0, height: 0 };
-}
-
-async function captureEmulatorScreenshot(emulator) {
-  if (!emulator) return null;
-  // 1. EmulatorJS Promise API: takeScreenshot(source, format, upscale) -> { blob, format }
-  if (typeof emulator.takeScreenshot === 'function') {
-    try {
-      const result = await withTimeout(emulator.takeScreenshot(undefined, 'png'), 2500, 'takeScreenshot timeout');
-      const blob = await normalizeShotBlob(result);
-      if (blob) return blob;
-    } catch (e) {}
-  }
-  // 2. EmulatorJS callback API: screenshot(callback, source, format, upscale)
-  if (typeof emulator.screenshot === 'function') {
-    try {
-      const result = await withTimeout(new Promise((resolve, reject) => {
-        let settled = false;
-        const done = val => { if (!settled) { settled = true; resolve(val); } };
-        try {
-          const maybe = emulator.screenshot(blob => done(blob), undefined, 'png');
-          if (maybe && typeof maybe.then === 'function') maybe.then(done, reject);
-          else if (maybe instanceof Blob || maybe instanceof Uint8Array || maybe instanceof ArrayBuffer || typeof maybe === 'string') done(maybe);
-        } catch (err) { reject(err); }
-      }), 2500, 'screenshot callback timeout');
-      const blob = await normalizeShotBlob(result);
-      if (blob) return blob;
-    } catch (e) {}
-  }
-  // 3. Direct RetroArch core FS screenshot (guard infinite poll loop with timeout)
-  if (emulator.gameManager && typeof emulator.gameManager.screenshot === 'function') {
-    try {
-      const raw = await withTimeout(emulator.gameManager.screenshot(), 2000, 'core screenshot timeout');
-      const blob = await normalizeShotBlob(raw);
-      if (blob) return blob;
-    } catch (e) {}
-  }
-  return null;
-}
-
-async function finalizeScreenshot(blob, filename, width = 0, height = 0) {
-  triggerShutterFlash();
-  triggerSparkleBurst($('screenshot-btn'), 14);
-  if (!width || !height) {
-    const dims = await measureShotDimensions(blob);
-    width = dims.width;
-    height = dims.height;
-  }
-  showShotToast(blob, filename, width, height);
-  await window.__retrotitlesDownloadBlob(blob, filename);
-  msg('Saved screenshot: ' + filename);
-}
-
-let shotInFlight = false;
-async function captureStageScreenshot() {
-  if (shotInFlight) return;
-  shotInFlight = true;
-  const shotBtn = $('screenshot-btn');
-  if (shotBtn) shotBtn.disabled = true;
-  try {
-    const safeTitle = String(name || 'retrotitles').replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'retrotitles';
-    const filename = safeTitle + '-' + Date.now() + '.png';
-    const emulator = activeEmulatorInstance();
-    if (emulator) {
-      const emuBlob = await captureEmulatorScreenshot(emulator);
-      if (emuBlob) {
-        await finalizeScreenshot(emuBlob, filename);
-        return;
+      hud.hidden = false;
+      hud.dataset.mode = hudMode === 'detailed' ? 'detailed' : 'compact';
+      const hz = Number(t.displayHz) || 60;
+      const fps = Number(t.fps || 0);
+      const ft = Number(t.frameTimeMs || 0);
+      const maxFt = Number(t.maxFrameTimeMs || ft);
+      const gameFps = Number(t.gameFps || 0);
+      const low1 = Number(t.onePercentLowFps || 0);
+      const drops = Number(t.droppedFrames || 0);
+      const passMs = Number(t.shaderPassMs || 0);
+      const targetFt = 1000 / hz;
+      if ($('perf-hud-fps')) $('perf-hud-fps').textContent = fps > 0 ? String(fps) : '--';
+      if ($('perf-hud-ft')) $('perf-hud-ft').textContent = ft > 0 ? ft.toFixed(1) : '--.-';
+      if ($('perf-hud-hz')) $('perf-hud-hz').textContent = hz + 'Hz';
+      const hasGameFps = gameFps > 0 && Math.abs(gameFps - fps) > 2;
+      if ($('perf-hud-game-wrap')) $('perf-hud-game-wrap').hidden = !hasGameFps;
+      if ($('perf-hud-game-sep')) $('perf-hud-game-sep').hidden = !hasGameFps;
+      if ($('perf-hud-game') && hasGameFps) $('perf-hud-game').textContent = String(gameFps);
+      const isDetailed = hudMode === 'detailed';
+      if ($('perf-hud-detail')) $('perf-hud-detail').hidden = !isDetailed;
+      if (isDetailed) {
+        if ($('perf-hud-low1')) $('perf-hud-low1').textContent = low1 > 0 ? String(low1) : '--';
+        if ($('perf-hud-drops')) $('perf-hud-drops').textContent = String(drops);
+        if ($('perf-hud-pass')) $('perf-hud-pass').textContent = t.mode === 'webgl2' ? passMs.toFixed(2) + 'ms' : '--';
       }
+      const tier = (fps > 0 && (fps < hz * 0.72 || maxFt > targetFt * 2.1))
+        ? 'drop'
+        : (fps > 0 && (fps < hz * 0.90 || maxFt > targetFt * 1.45))
+          ? 'warn'
+          : 'ok';
+      hud.dataset.tier = tier;
     }
-    try {
-      const captured = await requestIframeFrameCapture(1800);
-      if (captured?.blob && captured.blob.size > 0) {
-        await finalizeScreenshot(captured.blob, filename, captured.width, captured.height);
-        return;
-      }
-    } catch (e) {}
-    let targetCanvas = null, maxArea = 0;
-    try {
-      const doc = $('fr').contentDocument;
-      if (doc) {
-        doc.querySelectorAll('canvas').forEach(canvas => {
-          const rect = canvas.getBoundingClientRect();
-          const area = Math.max(0, rect.width * rect.height) || (canvas.width * canvas.height);
-          if (area > maxArea && canvas.width > 0 && canvas.height > 0) { maxArea = area; targetCanvas = canvas; }
-        });
-      }
-    } catch (err) {}
-    if (!targetCanvas) {
-      msg('Screenshot unavailable for this title. Try using your device screenshot shortcut.', false, 'warn');
-      return;
-    }
-    try {
-      const blob = await new Promise((resolve, reject) => {
-        if (typeof targetCanvas.toBlob === 'function') targetCanvas.toBlob(b => b ? resolve(b) : reject(new Error('empty')), 'image/png');
-        else reject(new Error('no toBlob'));
-      });
-      await finalizeScreenshot(blob, filename, targetCanvas.width, targetCanvas.height);
-    } catch (err) {
-      msg('Could not capture screenshot from this frame (browser security or blank buffer).', false, 'warn');
-    }
-  } finally {
-    shotInFlight = false;
-    syncQuickToolbar();
   }
-}
-$('screenshot-btn')?.addEventListener('click', () => {
-  captureStageScreenshot().catch(err => msg('Screenshot failed: ' + err.message, false, 'error'));
+  if (!badge) return;
+  const dims = t.sourceWidth && t.outputWidth ? `${t.sourceWidth}×${t.sourceHeight} → ${t.outputWidth}×${t.outputHeight} (${t.scale})` : '';
+  const cs = t.colorSpace === 'display-p3' ? ' · P3' : '';
+  const fpsText = t.fps ? `${t.fps} FPS` : '';
+  badge.textContent = [t.status, fpsText, dims].filter(Boolean).join(' · ') + cs;
 });
-syncQuickToolbar();
 
 /* ==================== SETUP & RUNTIMES PANEL ==================== */
 async function refreshSetupPanel() {
@@ -4457,7 +4086,7 @@ async function refreshSetupPanel() {
   if (envGrid) {
     const cards = [
       { label: 'THREADS & ISOLATION', title: env.crossOriginIsolated ? 'COOP/COEP Active' : 'Single-Thread Mode', detail: env.sharedArrayBuffer ? 'SharedArrayBuffer ready for PSP & DOS' : 'Fallback cores used', ok: env.crossOriginIsolated },
-      { label: 'DISPLAY & COLOR', title: env.webgl2 ? 'WebGL2 Hardware Ready' : 'Standard Canvas Mode', detail: env.displayP3 ? 'Display-P3 wide color gamut supported' : 'Standard sRGB gamut active', ok: env.webgl2 },
+      { label: 'HOST GPU COMPOSITOR', title: env.webgl2 ? 'WebGL2 Hardware Ready' : 'SVG/CSS Fallback', detail: env.displayP3 ? 'Display-P3 Wide Color Gamut active' : 'Standard sRGB gamut active', ok: env.webgl2 },
       { label: 'LOCAL CORES ON DISK', title: env.localEmulatorJS ? 'Local Runtimes Verified' : 'CDN Automatic Mode', detail: `EJS: ${env.localEmulatorJS ? 'OK' : 'CDN'} · Ruffle: ${env.localRuffle ? 'OK' : 'CDN'} · Py: ${env.localPyodide ? 'OK' : 'CDN'} · Live2D: ${env.localLive2D ? 'OK' : 'CDN'}`, ok: env.localEmulatorJS },
       { label: 'OFFLINE CACHE & BIOS', title: `${env.cachedRuntimeCount} cached · ${env.biosCount} BIOS`, detail: 'Stored privately in browser storage', ok: env.cachedRuntimeCount > 0 || env.biosCount > 0 }
     ];
@@ -4634,11 +4263,7 @@ async function clearAllLocalData() {
 
 async function ensureStreamServiceWorker(timeoutMessage) {
   const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
-  if (navigator.serviceWorker.controller) {
-    reg.update().catch(() => {});
-  } else {
-    try { await reg.update(); } catch (e) {}
-  }
+  try { await reg.update(); } catch (e) {}
   const pending = reg.installing || reg.waiting;
   if (pending && pending.state !== 'activated') {
     await withTimeout(new Promise(resolve => {
@@ -4737,9 +4362,8 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
   const cache = new Map();
   const syncMap = new Map();
   let syncBytesTotal = 0;
-  const MAX_SYNC_FILE_BYTES = isIOSWebKit() ? 512 * 1024 : 1024 * 1024;
-  const MAX_SYNC_TOTAL_BYTES = isIOSWebKit() ? 4 * 1024 * 1024 : 24 * 1024 * 1024;
-  const MAX_SYNC_FILES = isIOSWebKit() ? 150 : 2000;
+  const MAX_SYNC_FILE_BYTES = 1024 * 1024;
+  const MAX_SYNC_TOTAL_BYTES = 24 * 1024 * 1024;
   const isWwwBase = /(?:^|\/)www\/$/i.test(base);
   const resolveEntry = (rawPath, isNavigate = false) => {
     const cleaned = norm(rawPath);
@@ -4789,22 +4413,13 @@ async function streamFrom(entries, loadId = loadSequence, indexOverride = '') {
       syncDataCandidates.push([key.toLowerCase(), entry]);
     }
   });
-  const sortedPaths = await (window.__retrotitlesWorker?.sortCandidatePaths?.(
-    syncDataCandidates.map(pair => pair[0])
-  ) || Promise.resolve(null)).catch(() => null);
-  const byKey = new Map(syncDataCandidates);
-  if (Array.isArray(sortedPaths) && sortedPaths.length === syncDataCandidates.length && byKey.size === syncDataCandidates.length) {
-    syncDataCandidates.length = 0;
-    sortedPaths.forEach(k => { const entry = byKey.get(k); if (entry) syncDataCandidates.push([k, entry]); });
-  } else {
-    syncDataCandidates.sort((a, b) => {
-      const aIsMap = /(?:^|\/)map\d+\.json$/i.test(a[0]);
-      const bIsMap = /(?:^|\/)map\d+\.json$/i.test(b[0]);
-      if (aIsMap !== bIsMap) return aIsMap ? 1 : -1;
-      return a[0].length - b[0].length;
-    });
-  }
-  for (let i = 0; i < syncDataCandidates.length && i < MAX_SYNC_FILES && syncBytesTotal < MAX_SYNC_TOTAL_BYTES; i += 16) {
+  syncDataCandidates.sort((a, b) => {
+    const aIsMap = /(?:^|\/)map\d+\.json$/i.test(a[0]);
+    const bIsMap = /(?:^|\/)map\d+\.json$/i.test(b[0]);
+    if (aIsMap !== bIsMap) return aIsMap ? 1 : -1;
+    return a[0].length - b[0].length;
+  });
+  for (let i = 0; i < syncDataCandidates.length && i < 2000 && syncBytesTotal < MAX_SYNC_TOTAL_BYTES; i += 16) {
     if (loadId !== loadSequence) throw new DOMException('Load canceled', 'AbortError');
     const slice = syncDataCandidates.slice(i, i + 16);
     await Promise.all(slice.map(async ([keyLower, entry]) => {
@@ -4952,10 +4567,11 @@ async function streamRomArchive(entries, romEntry, loadId) {
 
 function showStream(controls = true, page = '') {
   portable = false; html = page;
+  if ($('code')) $('code').value = '/* Streaming mode active. Keep this page open while playing. */';
   customControlsAvailable = controls;
   $('ctl').hidden = !controls;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-same-origin allow-pointer-lock allow-forms allow-modals');
-  $('stage').style.display = 'block'; document.body.classList.add('rt-game-active'); setPlayLoading(false); activateTab('play'); play();
+  $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
 }
 
 async function loadFolder(files, paths = [], requestedLoadId = 0) {
@@ -5016,9 +4632,10 @@ async function loadFolder(files, paths = [], requestedLoadId = 0) {
 }
 
 function show(open) {
+  if ($('code')) $('code').value = html.length > 1.5e6 ? '/* Code is large (' + Math.round(html.length / 1e6) + ' MB). */' : html;
   $('ctl').hidden = !customControlsAvailable;
   $('fr').setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-forms allow-modals' + (open ? ' allow-same-origin' : ''));
-  $('stage').style.display = 'block'; document.body.classList.add('rt-game-active'); setPlayLoading(false); activateTab('play'); play();
+  $('stage').style.display = 'block'; setPlayLoading(false); activateTab('play'); play();
 }
 
 let touchControlsOn = false;
@@ -5151,15 +4768,14 @@ function applyTitleCanvasSettings() {
 
 window.addEventListener('resize', scheduleTitleCanvasSettings);
 document.addEventListener('visibilitychange', () => {
-  if (!activeRom || !displaySettings.pauseOnHidden) return;
+  if (!activeRom) return;
   const emulator = activeEmulatorInstance();
-  if (!emulator) return;
   if (document.hidden) {
-    if (typeof emulator.pause === 'function') emulator.pause();
-    else emulator.gameManager?.toggleMainLoop?.(0);
-  } else if (!gamePaused) {
-    if (typeof emulator.play === 'function') emulator.play();
-    else emulator.gameManager?.toggleMainLoop?.(1);
+    if (displaySettings.pauseOnHidden) emulator?.pause?.();
+    if (displaySettings.muteOnHidden) applyGameAudioMuted(true);
+  } else {
+    if (displaySettings.pauseOnHidden) emulator?.resume?.();
+    if (displaySettings.muteOnHidden) applyGameAudio();
   }
 });
 
@@ -5178,8 +4794,8 @@ function syncGameSettings() {
   const active = $('stage').style.display !== 'none', emulator = activeEmulatorInstance(), media = gameMediaTargets(), ready = Boolean(emulator);
   $('game-settings-status').textContent = !active
     ? 'Open a title to adjust live session settings.'
-    : ready ? 'Core shaders, scaling, audio & quick tools apply live.'
-    : 'Visual filters, scaling & audio apply to the active stage.';
+    : ready ? 'WebGL2 Upscaler & Auto-HDR run live in the Play Stage drawer. Core shaders & volume apply live.'
+    : 'Visual filters & WebGL2 Auto-HDR apply to the active stage.';
   $('game-shader').disabled = !ready || !emulator.config?.shaders;
   $('game-custom-shader').disabled = $('game-shader').disabled;
   $('game-renderer').disabled = !ready || !emulator.supportsWebgl2;
@@ -5187,6 +4803,7 @@ function syncGameSettings() {
   ['game-player-visual-filter', 'game-upscale-filter', 'game-display-scale', 'game-aspect-ratio', 'game-integer-scaling'].forEach(id => $(id).disabled = !active);
   $('game-vsync').checked = ready ? emulator.getSettingValue?.('vsync') !== 'disabled' : displaySettings.vsync !== false;
   $('game-fps').checked = ready ? emulator.getSettingValue?.('fps') === 'show' : Boolean(displaySettings.performanceOverlay);
+  if ($('game-perf-hud')) $('game-perf-hud').value = window.__retrotitlesUpscaler?.getConfig?.().perfHudMode || 'compact';
   $('game-renderer').value = displaySettings.renderer;
   $('game-player-visual-filter').value = displaySettings.playerVisualFilter;
   $('game-upscale-filter').value = displaySettings.upscaleFilter;
@@ -5194,6 +4811,7 @@ function syncGameSettings() {
   $('game-aspect-ratio').value = displaySettings.aspectRatio;
   $('game-integer-scaling').checked = displaySettings.integerScaling;
   $('game-pause-on-hidden').checked = Boolean(displaySettings.pauseOnHidden);
+  $('game-mute-on-hidden').checked = Boolean(displaySettings.muteOnHidden);
   if (activeRom) {
     const system = activeRom.system, hasOverride = Object.prototype.hasOwnProperty.call(shaderOverrides, system);
     const shader = hasOverride ? shaderOverrides[system] : 'default';
@@ -5203,12 +4821,14 @@ function syncGameSettings() {
     $('game-shader').value = 'default'; $('game-custom-shader').value = '';
   }
   const mediaAudio = media.length > 0, hasAudio = Boolean(ready && typeof emulator.setVolume === 'function') || mediaAudio;
-  $('game-volume').disabled = !active || !hasAudio;
+  $('game-mute').disabled = !active || !hasAudio; $('game-volume').disabled = !active || !hasAudio;
   if (ready && typeof emulator.setVolume === 'function') {
-    $('game-volume').value = emulator.muted ? '0' : String(Math.round((Number(emulator.volume) || 0) * 100));
+    $('game-mute').checked = Boolean(emulator.muted);
+    $('game-volume').value = String(Math.round((Number(emulator.volume) || 0) * 100));
   } else if (mediaAudio) {
-    $('game-volume').value = media.every(element => element.muted) ? '0' : String(Math.round(media[0].volume * 100));
-  } else { $('game-volume').value = '50'; }
+    $('game-mute').checked = media.every(element => element.muted);
+    $('game-volume').value = String(Math.round(media[0].volume * 100));
+  } else { $('game-mute').checked = false; $('game-volume').value = '50'; }
   const touchLocked = touchControlsBlockedByGamepad();
   $('game-touch-controls').disabled = inputPrefs.touchOnlyMode || touchLocked || !active;
   const touchActive = touchLocked ? false : inputPrefs.touchOnlyMode ? true : shouldShowTouchControls();
@@ -5217,7 +4837,6 @@ function syncGameSettings() {
   setTouchControlsActive(touchActive);
   $('game-save-now').disabled = $('save-now').disabled;
   $('game-open-saves').disabled = $('save-manager').hidden;
-  syncQuickToolbar();
 }
 
 function applyGameShader(value) {
@@ -5234,21 +4853,24 @@ function applyGameShader(value) {
   emulator.saveSettings?.();
 }
 
-function applyGameAudio() {
-  const volume = Math.max(0, Math.min(1, Number($('game-volume').value) / 100));
-  const muted = volume === 0;
+function applyGameAudioMuted(muted) {
   const emulator = activeEmulatorInstance();
+  if (emulator && typeof emulator.setVolume === 'function') {
+    emulator.muted = muted;
+    emulator.setVolume(muted ? 0 : (Number(emulator.volume) || 0));
+  } else {
+    gameMediaTargets().forEach(element => { element.muted = muted; });
+  }
+}
+function applyGameAudio() {
+  const volume = Number($('game-volume').value) / 100, muted = $('game-mute').checked || volume === 0, emulator = activeEmulatorInstance();
+  $('game-mute').checked = muted;
   try {
     if (emulator && typeof emulator.setVolume === 'function') {
-      emulator.volume = volume;
-      emulator.muted = muted;
-      emulator.setVolume(volume);
-      emulator.saveSettings?.();
-    } else {
-      gameMediaTargets().forEach(element => { element.volume = volume; element.muted = muted; });
+      emulator.volume = volume; emulator.muted = muted; emulator.setVolume(muted ? 0 : volume); emulator.saveSettings?.(); return;
     }
+    gameMediaTargets().forEach(element => { element.volume = volume; element.muted = muted; });
   } catch (error) { msg('Could not update audio: ' + error.message, false, 'error'); }
-  syncQuickToolbar();
 }
 
 function clearEmulatorRendererOverride(emulator) {
@@ -5281,9 +4903,10 @@ function restartCurrentGame() {
 }
 
 function play() {
-  gamePaused = false;
   setTouchControlsActive(shouldShowTouchControls());
-  syncQuickToolbar();
+  const currentSys = activeRom?.system || activeGameRecord?.system || 'html5';
+  window.__retrotitlesUpscaler?.setActiveSystem?.(currentSys);
+  syncUpscalerUI();
   const f = $('fr');
   f.onload = () => {
     const showControls = shouldShowTouchControls();
@@ -5305,6 +4928,7 @@ function play() {
   };
   if (streamUrl && !html) { f.removeAttribute('srcdoc'); f.src = streamUrl; }
   else { f.removeAttribute('src'); f.srcdoc = html; }
+  window.__retrotitlesUpscaler?.attach($('player'), $('fr'), $('upscaler-canvas'));
 }
 
 $('game-settings-open').addEventListener('click', () => { syncGameSettings(); $('game-settings-dialog').showModal(); });
@@ -5324,6 +4948,10 @@ $('game-fps').addEventListener('change', () => {
   displaySettings.performanceOverlay = $('game-fps').checked; persistDisplaySettings(); $('performance-overlay').checked = displaySettings.performanceOverlay;
   try { activeEmulatorInstance()?.changeSettingOption('fps', displaySettings.performanceOverlay ? 'show' : 'hide'); } catch (e) {}
 });
+$('game-perf-hud')?.addEventListener('change', () => {
+  window.__retrotitlesUpscaler?.updateConfig({ perfHudMode: $('game-perf-hud').value });
+  syncUpscalerUI();
+});
 $('game-player-visual-filter').addEventListener('change', () => setPlayerVisualFilter($('game-player-visual-filter').value));
 $('game-upscale-filter').addEventListener('change', () => {
   displaySettings.upscaleFilter = $('game-upscale-filter').value; $('upscale-filter').value = displaySettings.upscaleFilter; persistDisplaySettings(); syncEmulatorDisplaySettings();
@@ -5338,8 +4966,10 @@ $('game-integer-scaling').addEventListener('change', () => {
   displaySettings.integerScaling = $('game-integer-scaling').checked; $('integer-scaling').checked = displaySettings.integerScaling; if (displaySettings.integerScaling) displaySettings.displayScale = 'integer'; else if (displaySettings.displayScale === 'integer') displaySettings.displayScale = 'fit'; $('display-scale').value = displaySettings.displayScale; $('game-display-scale').value = displaySettings.displayScale; persistDisplaySettings(); syncEmulatorDisplaySettings();
 });
 $('game-pause-on-hidden').addEventListener('change', () => { displaySettings.pauseOnHidden = $('game-pause-on-hidden').checked; $('pause-on-hidden').checked = displaySettings.pauseOnHidden; persistDisplaySettings(); });
+$('game-mute-on-hidden').addEventListener('change', () => { displaySettings.muteOnHidden = $('game-mute-on-hidden').checked; $('mute-on-hidden').checked = displaySettings.muteOnHidden; persistDisplaySettings(); });
 $('game-renderer').addEventListener('change', () => { try { updateGameRenderer($('game-renderer').value); } catch (error) { msg(error.message, false, 'error'); } });
-$('game-volume').addEventListener('input', applyGameAudio);
+$('game-mute').addEventListener('change', () => { if (!$('game-mute').checked && Number($('game-volume').value) === 0) $('game-volume').value = '50'; applyGameAudio(); });
+$('game-volume').addEventListener('input', () => { if (Number($('game-volume').value) > 0) $('game-mute').checked = false; applyGameAudio(); });
 $('game-touch-controls').addEventListener('change', () => setTouchControlsPreference($('game-touch-controls').checked));
 $('game-movement-mode')?.addEventListener('change', () => {
   if (!CM) return;
@@ -5369,7 +4999,7 @@ $('fr').addEventListener('load', () => {
   syncGameSettings();
 });
 
-/* ==================== FULLSCREEN ==================== */
+/* ==================== THEATER MODE & FULLSCREEN ==================== */
 let softFullscreen = false, fullscreenScrollY = 0;
 let safeProbeEl = null, fullscreenSyncTimers = [];
 const hasNativeFullscreen = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
@@ -5475,6 +5105,7 @@ function syncFullscreenViewport() {
     });
     sendSafeAreaToFrame();
     notifyFrameResize();
+    window.__retrotitlesUpscaler?.measurePlayerBox?.();
     return;
   }
   syncIosPwaMode();
@@ -5490,6 +5121,7 @@ function syncFullscreenViewport() {
   setOrClearSafeProp('--rt-safe-left', insets.left);
   sendSafeAreaToFrame(insets);
   notifyFrameResize();
+  window.__retrotitlesUpscaler?.measurePlayerBox?.();
 }
 function clearFullscreenTimers() {
   while (fullscreenSyncTimers.length) clearTimeout(fullscreenSyncTimers.pop());
@@ -5568,6 +5200,24 @@ requestAnimationFrame(syncIosPwaMode);
 window.addEventListener('load', syncIosPwaMode);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && softFullscreen) { e.preventDefault(); exitFullscreen(); }
+  else if (e.key === 'Escape' && document.querySelector('.hub-shell')?.classList.contains('is-theater')) {
+    setTheaterMode(false);
+  }
+});
+
+function setTheaterMode(enabled) {
+  const shell = document.querySelector('.hub-shell');
+  const btn = $('popout-game');
+  const lbl = $('theater-label');
+  if (!shell || !btn) return;
+  const active = Boolean(enabled);
+  shell.classList.toggle('is-theater', active);
+  btn.setAttribute('aria-pressed', String(active));
+  if (lbl) lbl.textContent = active ? 'Exit Theater' : 'Theater';
+}
+$('popout-game')?.addEventListener('click', () => {
+  const active = document.querySelector('.hub-shell')?.classList.contains('is-theater');
+  setTheaterMode(!active);
 });
 
 function showIsolationWarning(system) {
@@ -6034,6 +5684,7 @@ window.addEventListener('message', event => {
 $('run').onclick = restartCurrentGame;
 $('delete-all-data').addEventListener('click', clearAllLocalData);
 $('close-game').onclick = () => {
+  setTheaterMode(false);
   cleanupGame();
   resetTouchControls();
   $('title-name').textContent = 'Local title';

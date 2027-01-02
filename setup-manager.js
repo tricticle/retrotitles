@@ -62,25 +62,17 @@
     }
   };
 
-  let biosDbPromise = null;
   function openBiosDb() {
-    if (biosDbPromise) return biosDbPromise;
-    biosDbPromise = new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const req = indexedDB.open(BIOS_DB, 1);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(BIOS_STORE)) {
           req.result.createObjectStore(BIOS_STORE, { keyPath: 'system' });
         }
       };
-      req.onsuccess = () => {
-        const db = req.result;
-        db.onclose = () => { biosDbPromise = null; };
-        db.onversionchange = () => { try { db.close(); } catch (e) {} biosDbPromise = null; };
-        resolve(db);
-      };
-      req.onerror = () => { biosDbPromise = null; reject(req.error || new Error('Could not open BIOS vault')); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Could not open BIOS vault'));
     });
-    return biosDbPromise;
   }
 
   async function saveBios(system, file) {

@@ -1253,31 +1253,16 @@
   }
   window.addEventListener('library-updated',refreshFromDb);
   const bootstrapInitial=async()=>{
-   let renderedCache=false;
    try{
     const [cachedSummary,state]=await Promise.all([getMetadata(SUMMARY_KEY),readLibraryState()]);
     if(Array.isArray(cachedSummary)){
      cachedRecords=cachedSummary;
      cachedState=state;
      renderViews(cachedSummary,state);
-     renderedCache=true;
     }
    }catch(e){}
-   const runBackgroundSync=async()=>{
-    try{
-     await migrateLegacy();
-     await refresh({forceDb:true});
-    }catch(error){
-     initialSyncComplete=true;
-     if(libraryLoading)libraryLoading.hidden=true;
-    }
-   };
-   if(renderedCache){
-    if(typeof window.requestIdleCallback==='function')window.requestIdleCallback(()=>runBackgroundSync(),{timeout:2500});
-    else setTimeout(runBackgroundSync,1200);
-    return;
-   }
-   await runBackgroundSync();
+   await migrateLegacy();
+   await refresh({forceDb:true});
   };
   ready=bootstrapInitial().catch(error=>{
    initialSyncComplete=true;

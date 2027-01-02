@@ -1,12 +1,12 @@
 // The game-file endpoint stays client-streamed; app/runtime assets are cached for offline use.
-const SHELL_CACHE = 'retrotitles-shell-v28';
+const SHELL_CACHE = 'retrotitles-shell-v26';
 const RUNTIME_CACHE = 'retrotitles-runtime-v4.2.3';
 const SHELL_FILES = [
   './',
   './index.html',
   './launcher.css',
   './icons.js',
-  './worker-engine.js',
+  './upscaler.js',
   './setup-manager.js',
   './controls-manager.js',
   './backup-manager.js',
@@ -166,25 +166,18 @@ async function handleGameFile(request, streamId, path) {
   }
 }
 
-async function handleAppAsset(request, cache, cacheFirst = false, existingMatch = null, staleWhileRevalidate = false, event = null) {
-  const cached = existingMatch !== null ? existingMatch : await cache.match(request);
+async function handleAppAsset(request, cache, cacheFirst = false) {
+  const cached = await cache.match(request);
   if (cacheFirst && cached) return cached;
-  const networkFetch = (async () => {
-    try {
-      const response = await fetch(request);
-      if (response.ok && response.status !== 206 && (response.type === 'basic' || response.type === 'cors')) {
-        await cache.put(request, response.clone());
-      }
-      return response;
-    } catch (error) {
-      return cached || Response.error();
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.status !== 206 && (response.type === 'basic' || response.type === 'cors')) {
+      await cache.put(request, response.clone());
     }
-  })();
-  if (staleWhileRevalidate && cached) {
-    if (event && typeof event.waitUntil === 'function') event.waitUntil(networkFetch);
-    return cached;
+    return response;
+  } catch (error) {
+    return cached || Response.error();
   }
-  return networkFetch;
 }
 
 async function handleNavigation(request) {
@@ -257,7 +250,7 @@ self.addEventListener('fetch', event => {
       } catch (error) {
         return new Response('Invalid game file path.', { status: 400 });
       }
-      if (!streamId && lastActiveStreamId && relPath && !relPath.startsWith('runtime/') && !relPath.startsWith('src/') && relPath !== 'sw.js' && !SHELL_PATH_SET.has(relPath)) {
+      if (!streamId && relPath && !relPath.startsWith('runtime/') && !relPath.startsWith('src/') && relPath !== 'sw.js' && !SHELL_PATH_SET.has(relPath)) {
         try {
           const winClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
           for (const winClient of winClients) {
@@ -289,7 +282,7 @@ self.addEventListener('fetch', event => {
         }
         return fetch(request);
       }
-      if (shellMatch) return handleAppAsset(request, shellCache, false, shellMatch, true, event);
+      if (shellMatch) return handleAppAsset(request, shellCache, false);
       const runtimeCache = await caches.open(RUNTIME_CACHE);
       return handleAppAsset(request, runtimeCache, relPath.startsWith('runtime/'));
     })());
